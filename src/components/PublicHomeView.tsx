@@ -29,12 +29,15 @@ import {
 } from './ui/dialog';
 import {Separator} from './ui/separator';
 
+import {BackdropLayer} from './BackdropLayer';
+
 interface PublicHomeViewProps {
   sitename: string;
   bannerUrl: string | null;
   announcements: Announcement[];
   loading: boolean;
   dark: boolean;
+  backdropId: string;
   onToggleDark: () => void;
   onOpenSignIn: () => void;
 }
@@ -51,6 +54,7 @@ export function PublicHomeView({
   announcements,
   loading,
   dark,
+  backdropId,
   onToggleDark,
   onOpenSignIn,
 }: PublicHomeViewProps) {
@@ -73,38 +77,17 @@ export function PublicHomeView({
   return (
     <div
       className={`relative min-h-screen transition-colors duration-500 ${
-        dark ? 'ambient-canvas-dark text-slate-100' : 'ambient-canvas-light text-slate-900'
+        dark ? 'ambient-canvas-dark text-white' : 'ambient-canvas-light text-slate-900'
       }`}
     >
-      {/* Atmospheric refractive backdrop */}
-      {!dark ? (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-0 opacity-75"
-          style={{
-            backgroundImage: `url(${MEDIA_ASSETS.ambientLight})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-          }}
-        />
-      ) : null}
-
-      {/* Soft optical light orbs so glass panels refract real color depth */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -left-24 top-20 z-0 h-[480px] w-[480px] rounded-full bg-sky-400/24 blur-[120px] dark:bg-sky-500/20"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -right-28 top-[30%] z-0 h-[520px] w-[520px] rounded-full bg-teal-300/24 blur-[130px] dark:bg-indigo-500/18"
-      />
+      <BackdropLayer backdropId={backdropId} dark={dark} />
 
       <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1440px] flex-col px-4 pb-16 pt-4 sm:px-6 sm:pt-5 lg:px-8">
         {/* Whisper-thin floating glass header */}
         <header className="glass-surface sticky top-4 z-30 flex items-center justify-between gap-4 rounded-full px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-7">
             <a href="#top" className="flex items-center gap-2.5 whitespace-nowrap">
-              <span className="font-brand text-[23px] font-normal leading-none tracking-normal text-foreground sm:text-[25px]">
+              <span className="text-[19px] font-bold leading-none tracking-tight text-foreground sm:text-[21px]">
                 LMS Technology
               </span>
             </a>
@@ -164,8 +147,8 @@ export function PublicHomeView({
                   className="absolute inset-0 h-full w-full object-cover object-center"
                 />
                 {/* Layered cinematic scrim for crisp white typography while preserving architectural sunlight */}
-                <div className="absolute inset-0 bg-gradient-to-r from-slate-950/88 via-slate-950/56 to-slate-950/18" />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/82 via-transparent to-slate-950/24" />
+                <div className="absolute inset-0 bg-gradient-to-r from-slate-950/72 via-slate-950/38 to-slate-950/10" />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/64 via-transparent to-slate-950/12" />
 
                 <div className="relative flex h-full min-h-[470px] flex-col justify-between p-7 sm:min-h-[540px] sm:p-11 lg:min-h-[580px] lg:p-14">
                   {/* Subtle top eyebrow */}
@@ -218,9 +201,9 @@ export function PublicHomeView({
                       <button
                         type="button"
                         onClick={() => setActiveAnnouncement(featured)}
-                        className="group flex max-w-md items-center gap-3.5 rounded-[22px] border border-white/22 bg-slate-950/38 px-4 py-3 text-left backdrop-blur-2xl transition-all duration-200 hover:border-white/38 hover:bg-slate-950/52 cursor-pointer"
+                        className="group flex max-w-md items-center gap-3.5 rounded-full border border-white/30 bg-slate-950/32 px-4 py-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.42)] backdrop-blur-2xl transition-all duration-200 hover:border-white/45 hover:bg-slate-950/46 cursor-pointer"
                       >
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-white/14 text-white">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/18 text-white">
                           <FileText className="h-4 w-4" />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -268,7 +251,7 @@ export function PublicHomeView({
                   {/* Featured lead notice */}
                   {featured ? (
                     <article
-                      className={`glass-surface glass-interactive flex flex-col justify-between rounded-[30px] p-7 sm:p-8 ${
+                      className={`surface-solid glass-interactive flex flex-col justify-between rounded-[30px] p-7 sm:p-8 ${
                         secondary.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
                       }`}
                     >
@@ -359,7 +342,7 @@ export function PublicHomeView({
                       {secondary.map((ann) => (
                         <article
                           key={ann.id}
-                          className="glass-surface glass-interactive flex flex-1 flex-col justify-between rounded-[28px] p-6"
+                          className="surface-solid glass-interactive flex flex-1 flex-col justify-between rounded-[28px] p-6"
                         >
                           <div>
                             <div className="flex items-center gap-3">
@@ -439,7 +422,7 @@ export function PublicHomeView({
                     {overflow.map((ann) => (
                       <article
                         key={ann.id}
-                        className="glass-surface glass-interactive flex flex-col justify-between rounded-[26px] p-6"
+                        className="surface-solid glass-interactive flex flex-col justify-between rounded-[26px] p-6"
                       >
                         <div>
                           <div className="flex items-center gap-3">

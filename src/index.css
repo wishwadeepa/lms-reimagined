@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-brand: "Story Script", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-brand: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* shadcn/ui semantic theme mapping */
   --color-background: var(--background);
@@ -37,97 +37,108 @@
   color-scheme: light;
   --radius: 1.25rem;
 
-  /* shadcn semantic variables (translucent frosted light) */
-  --background: #ebf2f7;
+  /* shadcn semantic variables (iOS light grouped surfaces + System Blue) */
+  --background: #f2f4f8;
   --foreground: #0f172a;
-  --card: rgba(255, 255, 255, 0.58);
+  --card: #ffffff;
   --card-foreground: #0f172a;
-  --popover: rgba(255, 255, 255, 0.82);
+  --popover: #ffffff;
   --popover-foreground: #0f172a;
-  --primary: #0f172a;
-  --primary-foreground: #f8fafc;
+  --primary: #007aff;
+  --primary-foreground: #ffffff;
   --secondary: rgba(15, 23, 42, 0.06);
   --secondary-foreground: #0f172a;
-  --muted: rgba(15, 23, 42, 0.045);
-  --muted-foreground: #52627a;
-  --accent-surface: rgba(2, 132, 199, 0.11);
-  --accent-foreground: #0369a1;
-  --destructive: #dc2626;
+  --muted: rgba(15, 23, 42, 0.05);
+  --muted-foreground: #475569;
+  --accent-surface: rgba(0, 122, 255, 0.12);
+  --accent-foreground: #0066d6;
+  --destructive: #ff3b30;
   --destructive-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.72);
+  --border: rgba(15, 23, 42, 0.08);
   --input: rgba(15, 23, 42, 0.12);
-  --ring: rgba(2, 132, 199, 0.45);
+  --ring: rgba(0, 122, 255, 0.42);
 
-  /* Layered Apple Liquid Glass tokens (airy frosted light) */
+  /* Liquid Glass chrome tokens (reserved sparingly for nav & floating controls) */
   --glass-bg: rgba(255, 255, 255, 0.46);
-  --glass-bg-strong: rgba(255, 255, 255, 0.72);
-  --glass-bg-subtle: rgba(255, 255, 255, 0.30);
-  --glass-border: rgba(255, 255, 255, 0.80);
-  --glass-border-subtle: rgba(15, 23, 42, 0.07);
+  --glass-bg-strong: rgba(255, 255, 255, 0.68);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.34);
+  --glass-border: rgba(255, 255, 255, 0.78);
+  --glass-border-subtle: rgba(255, 255, 255, 0.56);
   --glass-highlight:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.55),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.32);
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.54),
+    inset -1px 0 0 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.28);
   --glass-shadow:
-    0 24px 56px -28px rgba(15, 23, 42, 0.16),
-    0 6px 18px -10px rgba(15, 23, 42, 0.07);
+    0 18px 44px -20px rgba(15, 23, 42, 0.22),
+    0 4px 14px -6px rgba(15, 23, 42, 0.10);
   --glass-shadow-hover:
-    0 30px 64px -24px rgba(15, 23, 42, 0.22),
-    0 8px 22px -10px rgba(15, 23, 42, 0.09);
-  --canvas-base: #e7f0f7;
+    0 24px 52px -18px rgba(15, 23, 42, 0.28),
+    0 8px 20px -8px rgba(15, 23, 42, 0.12);
+  --surface-solid: rgba(255, 255, 255, 0.72);
+  --surface-solid-border: rgba(255, 255, 255, 0.72);
+  --surface-inset: rgba(255, 255, 255, 0.44);
+  --surface-inset-border: rgba(255, 255, 255, 0.56);
+  --canvas-base: #eaf0f7;
   --ink-primary: #0f172a;
-  --ink-secondary: #475569;
-  --ink-muted: #5a6b82;
-  --accent: #0284c7;
-  --accent-hover: #0369a1;
-  --spring-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ink-secondary: #1e293b;
+  --ink-muted: #475569;
+  --accent: #007aff;
+  --accent-hover: #0066d6;
+  --spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dark {
   color-scheme: dark;
 
-  /* shadcn semantic variables (translucent smoked glass dark) */
-  --background: #070f1b;
-  --foreground: #f1f5f9;
-  --card: rgba(14, 23, 38, 0.48);
-  --card-foreground: #f1f5f9;
-  --popover: rgba(13, 21, 35, 0.78);
-  --popover-foreground: #f1f5f9;
-  --primary: #38bdf8;
-  --primary-foreground: #071321;
-  --secondary: rgba(255, 255, 255, 0.08);
-  --secondary-foreground: #f1f5f9;
-  --muted: rgba(255, 255, 255, 0.06);
-  --muted-foreground: #94a3b8;
-  --accent-surface: rgba(56, 189, 248, 0.16);
-  --accent-foreground: #7dd3fc;
-  --destructive: #ef4444;
+  /* shadcn semantic variables (iOS dark grouped surfaces + System Blue) */
+  --background: #0d1624;
+  --foreground: #ffffff;
+  --card: #141d2b;
+  --card-foreground: #ffffff;
+  --popover: #192435;
+  --popover-foreground: #ffffff;
+  --primary: #0a84ff;
+  --primary-foreground: #ffffff;
+  --secondary: rgba(255, 255, 255, 0.12);
+  --secondary-foreground: #ffffff;
+  --muted: rgba(255, 255, 255, 0.09);
+  --muted-foreground: rgba(255, 255, 255, 0.72);
+  --accent-surface: rgba(10, 132, 255, 0.22);
+  --accent-foreground: #7cc4ff;
+  --destructive: #ff453a;
   --destructive-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.14);
-  --input: rgba(255, 255, 255, 0.14);
-  --ring: rgba(56, 189, 248, 0.5);
+  --border: rgba(255, 255, 255, 0.12);
+  --input: rgba(255, 255, 255, 0.16);
+  --ring: rgba(10, 132, 255, 0.60);
 
-  --glass-bg: rgba(14, 23, 38, 0.44);
-  --glass-bg-strong: rgba(13, 22, 36, 0.72);
-  --glass-bg-subtle: rgba(255, 255, 255, 0.055);
-  --glass-border: rgba(255, 255, 255, 0.15);
-  --glass-border-subtle: rgba(255, 255, 255, 0.08);
+  /* Liquid Glass chrome tokens with directional optical specular rim highlights */
+  --glass-bg: rgba(15, 23, 42, 0.28);
+  --glass-bg-strong: rgba(15, 23, 42, 0.44);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.12);
+  --glass-border: rgba(255, 255, 255, 0.32);
+  --glass-border-subtle: rgba(255, 255, 255, 0.20);
   --glass-highlight:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.56),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.22),
+    inset -1px 0 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.16);
   --glass-shadow:
-    0 24px 64px -26px rgba(0, 0, 0, 0.65),
-    0 6px 20px -10px rgba(0, 0, 0, 0.42);
+    0 22px 54px -20px rgba(2, 6, 23, 0.44),
+    0 6px 18px -8px rgba(2, 6, 23, 0.28);
   --glass-shadow-hover:
-    0 32px 72px -22px rgba(0, 0, 0, 0.76),
-    0 10px 26px -10px rgba(0, 0, 0, 0.48);
-  --canvas-base: #070f1b;
-  --ink-primary: #f1f5f9;
-  --ink-secondary: #cbd5e1;
-  --ink-muted: #94a3b8;
-  --accent: #38bdf8;
-  --accent-hover: #7dd3fc;
+    0 28px 62px -18px rgba(2, 6, 23, 0.54),
+    0 10px 26px -10px rgba(2, 6, 23, 0.34);
+  --surface-solid: rgba(18, 28, 44, 0.66);
+  --surface-solid-border: rgba(255, 255, 255, 0.18);
+  --surface-inset: rgba(255, 255, 255, 0.08);
+  --surface-inset-border: rgba(255, 255, 255, 0.11);
+  --canvas-base: #13263c;
+  --ink-primary: #ffffff;
+  --ink-secondary: rgba(255, 255, 255, 0.92);
+  --ink-muted: rgba(255, 255, 255, 0.72);
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
 }
 
 @layer base {
@@ -150,6 +161,11 @@
   * {
     border-color: var(--border);
   }
+
+  .dark select option {
+    background-color: #0f172a;
+    color: #ffffff;
+  }
 }
 
 .font-brand {
@@ -171,38 +187,101 @@
 }
 
 .ambient-canvas-dark {
-  background-color: #08101c;
+  background-color: #132a42;
   background-image:
-    radial-gradient(60% 52% at 12% 10%, rgba(14, 92, 148, 0.48) 0%, transparent 64%),
-    radial-gradient(54% 54% at 88% 14%, rgba(20, 92, 102, 0.36) 0%, transparent 62%),
-    radial-gradient(62% 58% at 74% 88%, rgba(28, 62, 108, 0.48) 0%, transparent 66%),
-    radial-gradient(48% 48% at 18% 86%, rgba(44, 62, 92, 0.4) 0%, transparent 62%),
-    linear-gradient(145deg, #091322 0%, #070e18 52%, #0a1524 100%);
+    radial-gradient(62% 55% at 12% 10%, rgba(56, 189, 248, 0.34) 0%, transparent 64%),
+    radial-gradient(56% 54% at 88% 12%, rgba(45, 212, 191, 0.26) 0%, transparent 62%),
+    radial-gradient(62% 58% at 76% 88%, rgba(99, 102, 241, 0.28) 0%, transparent 66%),
+    radial-gradient(50% 48% at 18% 86%, rgba(125, 211, 252, 0.24) 0%, transparent 62%),
+    linear-gradient(145deg, #1b3b5c 0%, #132942 52%, #1d3554 100%);
 }
 
-/* Primary translucent frosted glass surfaces */
+/* Slightly translucent blurred glass surfaces for readable content cards, dialogs, and KPI tiles */
+.surface-solid {
+  background: var(--surface-solid);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid var(--surface-solid-border);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 14px 36px -18px rgba(15, 23, 42, 0.18),
+    0 2px 8px -4px rgba(15, 23, 42, 0.08);
+}
+
+.dark .surface-solid {
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.08),
+    0 18px 44px -20px rgba(2, 6, 23, 0.54),
+    0 4px 12px -4px rgba(2, 6, 23, 0.30);
+}
+
+.surface-inset {
+  background: var(--surface-inset);
+  border: 1px solid var(--surface-inset-border);
+}
+
+/* iOS 27 Liquid Glass surfaces — reserved sparingly for navigation & floating chrome */
 .glass-surface {
   background: var(--glass-bg);
-  backdrop-filter: blur(34px) saturate(195%);
-  -webkit-backdrop-filter: blur(34px) saturate(195%);
+  backdrop-filter: blur(28px) saturate(195%) brightness(1.04);
+  -webkit-backdrop-filter: blur(28px) saturate(195%) brightness(1.04);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-highlight), var(--glass-shadow);
 }
 
 .glass-surface-strong {
   background: var(--glass-bg-strong);
-  backdrop-filter: blur(42px) saturate(210%);
-  -webkit-backdrop-filter: blur(42px) saturate(210%);
+  backdrop-filter: blur(32px) saturate(200%) brightness(1.05);
+  -webkit-backdrop-filter: blur(32px) saturate(200%) brightness(1.05);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-highlight), var(--glass-shadow);
 }
 
 .glass-surface-subtle {
   background: var(--glass-bg-subtle);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
   border: 1px solid var(--glass-border-subtle);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Luminous frosted selection pill for Liquid Glass navigation items */
+.liquid-active-pill {
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--accent-foreground);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 4px 14px -4px color-mix(in srgb, var(--primary) 26%, rgba(15, 23, 42, 0.16));
+}
+
+.dark .liquid-active-pill {
+  background: color-mix(in srgb, var(--primary) 26%, rgba(255, 255, 255, 0.16));
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 color-mix(in srgb, var(--primary) 24%, transparent),
+    0 6px 18px -6px rgba(0, 0, 0, 0.40);
+}
+
+/* Subtle optical shadow keeps white text crisp on translucent nav chrome over bright wallpapers */
+.dark .glass-surface,
+.dark .glass-surface-strong,
+.dark .glass-surface-subtle {
+  text-shadow: 0 1px 2px rgba(15, 23, 42, 0.42), 0 0 10px rgba(15, 23, 42, 0.14);
+}
+
+.dark .surface-solid,
+.dark .surface-inset,
+.dark .bg-primary,
+.dark .bg-white,
+.dark .text-primary-foreground,
+.dark .text-slate-950,
+.dark .text-slate-900,
+.dark select option {
+  text-shadow: none;
 }
 
 .glass-interactive {
@@ -222,20 +301,33 @@
   transform: scale(0.985) translateY(0);
 }
 
-/* Smooth panel & modal entrance */
+/* Smooth panel & modal entrance — backwards fill keeps no lingering transform/opacity backdrop root */
 @keyframes glassEnter {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .animate-glass-enter {
-  animation: glassEnter 240ms var(--spring-ease) both;
+  animation: glassEnter 220ms var(--spring-ease) backwards;
+}
+
+@keyframes pageFadeIn {
+  from {
+    opacity: 0.01;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-page-fade {
+  animation: pageFadeIn 180ms ease-out backwards;
 }
 
 @keyframes modalBackdropIn {

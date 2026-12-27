@@ -242,7 +242,7 @@ export function MessagesView({
                       className={`max-w-[82%] break-words whitespace-pre-line rounded-[20px] px-4 py-2.5 text-sm leading-relaxed [overflow-wrap:anywhere] ${
                         m.mine
                           ? 'bg-primary text-primary-foreground'
-                          : 'bg-white/75 text-slate-900 shadow-sm dark:bg-white/10 dark:text-slate-100'
+                          : 'bg-slate-100 text-slate-900 dark:bg-white/10 dark:text-slate-100'
                       }`}
                     >
                       {m.text}

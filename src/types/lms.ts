@@ -119,7 +119,9 @@ export interface CourseModule {
   completed: boolean;
   dueDate?: string;
   cmid?: number;
+  instance?: number;
   tracking?: boolean;
+  completionMode?: 'none' | 'manual' | 'auto';
 }
 
 export interface CourseSection {
@@ -145,6 +147,11 @@ export interface Course {
   summary: string;
   coverImage: string;
   nextDeadline?: string;
+  startDateSec?: number;
+  endDateSec?: number;
+  lastAccessSec?: number;
+  dateRangeLabel?: string;
+  isActiveNow?: boolean;
   sections?: CourseSection[];
 }
 

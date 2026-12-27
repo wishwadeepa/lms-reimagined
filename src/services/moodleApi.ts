@@ -1,4 +1,5 @@
 import {MEDIA_ASSETS, getCategoryPresentation} from '../data/mockData';
+import {extractCourseSemester, formatCourseDateRange} from '../lib/batch';
 import type {
   Announcement,
   Assignment,
@@ -316,23 +317,100 @@ export async function callMoodle<T>(
   return payload.data as T;
 }
 
-export async function fetchCourseSections(token: string, courseId: number): Promise<CourseSection[]> {
-  const raw = await callMoodle<
-    Array<{
-      id: number;
-      name: string;
-      summary?: string;
-      modules?: Array<{
+interface ActivityCompletionStatusRow {
+  cmid?: number;
+  state?: number;
+  tracking?: number;
+  hascompletion?: boolean;
+  isautomatic?: boolean;
+  isoverallcomplete?: boolean;
+}
+
+function resolveCompletionMode(
+  liveStatus?: ActivityCompletionStatusRow,
+  modData?: {
+    hascompletion?: boolean;
+    isautomatic?: boolean;
+    tracking?: number;
+  },
+  rawCompletion?: number,
+): 'none' | 'manual' | 'auto' | 'unknown' {
+  // Check explicit Moodle 4.x boolean flags first (most accurate)
+  if (typeof modData?.hascompletion === 'boolean') {
+    if (!modData.hascompletion) return 'none';
+    return modData.isautomatic ? 'auto' : 'manual';
+  }
+  if (typeof liveStatus?.hascompletion === 'boolean') {
+    if (!liveStatus.hascompletion) return 'none';
+    return liveStatus.isautomatic ? 'auto' : 'manual';
+  }
+  // Check numeric tracking (1 = manual, 2 = automatic, 0 = none)
+  if (liveStatus?.tracking !== undefined) {
+    const num = Number(liveStatus.tracking);
+    if (num === 1) return 'manual';
+    if (num === 2) return 'auto';
+    if (num === 0) return 'none';
+  }
+  if (modData?.tracking !== undefined) {
+    const num = Number(modData.tracking);
+    if (num === 1) return 'manual';
+    if (num === 2) return 'auto';
+    if (num === 0) return 'none';
+  }
+  if (rawCompletion !== undefined) {
+    const num = Number(rawCompletion);
+    if (num === 1) return 'manual';
+    if (num === 2) return 'auto';
+    if (num === 0) return 'none';
+  }
+  return 'unknown';
+}
+
+export async function fetchCourseSections(
+  token: string,
+  courseId: number,
+  userId?: number,
+): Promise<CourseSection[]> {
+  const [raw, statusRes] = await Promise.all([
+    callMoodle<
+      Array<{
         id: number;
         name: string;
-        modname: string;
-        description?: string;
-        url?: string;
-        completiondata?: {state?: number};
-        contents?: Array<{fileurl?: string}>;
-      }>;
-    }>
-  >(token, 'core_course_get_contents', {courseid: courseId});
+        summary?: string;
+        modules?: Array<{
+          id: number;
+          instance?: number;
+          name: string;
+          modname: string;
+          description?: string;
+          url?: string;
+          completion?: number;
+          completiondata?: {
+            state?: number;
+            tracking?: number;
+            hascompletion?: boolean;
+            isautomatic?: boolean;
+            isoverallcomplete?: boolean;
+          };
+          contents?: Array<{fileurl?: string}>;
+        }>;
+      }>
+    >(token, 'core_course_get_contents', {courseid: courseId}),
+    userId
+      ? callMoodle<{statuses?: ActivityCompletionStatusRow[]}>(
+          token,
+          'core_completion_get_activities_completion_status',
+          {courseid: courseId, userid: userId},
+        ).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const statusByCmid = new Map<number, ActivityCompletionStatusRow>();
+  for (const s of statusRes?.statuses || []) {
+    if (typeof s.cmid === 'number') {
+      statusByCmid.set(s.cmid, s);
+    }
+  }
 
   return (raw || []).map((section) => ({
     id: section.id,
@@ -351,16 +429,27 @@ export async function fetchCourseSections(token: string, courseId: number): Prom
         mod === 'label'
           ? mod
           : 'other';
+
+      const liveStatus = statusByCmid.get(m.id);
+      const mode = resolveCompletionMode(liveStatus, m.completiondata, m.completion);
+      const completionMode: 'none' | 'manual' | 'auto' | undefined =
+        mode === 'unknown' ? undefined : mode;
+      const completed = liveStatus
+        ? Boolean(liveStatus.isoverallcomplete) || Number(liveStatus.state || 0) > 0
+        : Boolean(m.completiondata?.isoverallcomplete) || Number(m.completiondata?.state || 0) > 0;
+
       return {
         id: m.id,
         cmid: m.id,
+        instance: typeof m.instance === 'number' ? m.instance : undefined,
         name: plainText(m.name),
         modname: mappedMod,
         description: plainText(m.description),
         url: m.url,
         fileUrl: m.contents?.[0]?.fileurl,
-        completed: Number(m.completiondata?.state || 0) > 0,
-        tracking: Boolean(m.completiondata),
+        completed,
+        tracking: mode === 'manual' || mode === 'auto',
+        completionMode,
       };
     }),
   }));
@@ -370,12 +459,103 @@ export async function updateActivityCompletion(
   token: string,
   cmid: number,
   completed: boolean,
-): Promise<boolean> {
+): Promise<{ok: boolean; message?: string}> {
   try {
-    await callMoodle(token, 'core_completion_update_activity_completion_status_manually', {
+    const res = await callMoodle<{
+      status?: boolean;
+      warnings?: Array<{message?: string}>;
+    }>(token, 'core_completion_update_activity_completion_status_manually', {
       cmid,
       completed: completed ? 1 : 0,
     });
+    if (res && res.status === false) {
+      return {
+        ok: false,
+        message:
+          res.warnings?.[0]?.message ||
+          'Moodle did not allow manual completion for this activity.',
+      };
+    }
+    return {ok: true};
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Could not update completion status on Moodle.',
+    };
+  }
+}
+
+/**
+ * Fetches authoritative course completion percentage from Moodle based on tracked activities.
+ */
+export async function fetchAuthoritativeCourseProgress(
+  token: string,
+  courseId: number,
+  userId: number,
+): Promise<number | null> {
+  try {
+    const res = await callMoodle<{statuses?: ActivityCompletionStatusRow[]}>(
+      token,
+      'core_completion_get_activities_completion_status',
+      {courseid: courseId, userid: userId},
+    );
+    const tracked = (res?.statuses || []).filter((s) => {
+      if (s.hascompletion === false) return false;
+      if (s.hascompletion === true) return true;
+      return s.tracking !== undefined ? Number(s.tracking) > 0 : false;
+    });
+    if (tracked.length > 0) {
+      const done = tracked.filter(
+        (s) => Boolean(s.isoverallcomplete) || Number(s.state || 0) > 0,
+      ).length;
+      return Math.round((done / tracked.length) * 100);
+    }
+  } catch {
+    // Fall through to enrolled courses lookup
+  }
+
+  try {
+    const courses = await callMoodle<Array<{id?: number; progress?: number | null}>>(
+      token,
+      'core_enrol_get_users_courses',
+      {userid: userId},
+    );
+    const match = (courses || []).find((c) => Number(c.id) === courseId);
+    if (match && typeof match.progress === 'number' && Number.isFinite(match.progress)) {
+      return Math.round(match.progress);
+    }
+  } catch {
+    // Ignore fallback failure
+  }
+  return null;
+}
+
+const VIEW_FUNCTION_BY_MOD: Record<string, {fn: string; argKey: string}> = {
+  resource: {fn: 'mod_resource_view_resource', argKey: 'resourceid'},
+  page: {fn: 'mod_page_view_page', argKey: 'pageid'},
+  url: {fn: 'mod_url_view_url', argKey: 'urlid'},
+  folder: {fn: 'mod_folder_view_folder', argKey: 'folderid'},
+  book: {fn: 'mod_book_view_book', argKey: 'bookid'},
+  forum: {fn: 'mod_forum_view_forum', argKey: 'forumid'},
+};
+
+/**
+ * Best-effort call to Moodle's mod_*_view_* endpoint when a student opens/downloads an item.
+ * Also satisfies automatic "must view to complete" rules on courses where completion is enabled.
+ */
+export async function logModuleView(
+  token: string,
+  modname: string,
+  instanceId?: number,
+): Promise<boolean> {
+  if (!token || !instanceId || instanceId <= 0) return false;
+  const spec = VIEW_FUNCTION_BY_MOD[modname];
+  if (!spec) return false;
+  try {
+    await callMoodle(token, spec.fn, {[spec.argKey]: instanceId});
     return true;
   } catch {
     return false;
@@ -468,29 +648,59 @@ export async function hydrateLiveLmsData(
     };
   });
 
+  const nowSecHydrate = Math.floor(Date.now() / 1000);
   const courses: Course[] = rawCourses.map((c) => {
     const id = Number(c.id);
-    const fullname = plainText(c.fullname) || 'Course';
+    const fullname = plainText(c.fullname || c.displayname) || 'Course';
     const shortname = plainText(c.shortname) || `CRS ${id}`;
     const dept = inferDepartment(`${shortname} ${fullname}`);
     const catId = Number(c.category || 0);
     const catName = categories.find((cat) => cat.id === catId)?.name || 'Faculty of Technology';
-    return {
+    const startDateSec = c.startdate ? Number(c.startdate) : undefined;
+    const endDateSec = c.enddate ? Number(c.enddate) : undefined;
+    const lastAccessSec = c.lastaccess ? Number(c.lastaccess) : undefined;
+    const overviewFiles = Array.isArray(c.overviewfiles)
+      ? (c.overviewfiles as Array<{fileurl?: string; mimetype?: string}>)
+      : [];
+    const imageFile = overviewFiles.find(
+      (f) => f.fileurl && (!f.mimetype || f.mimetype.startsWith('image/')),
+    );
+    const dateRangeLabel = formatCourseDateRange(startDateSec, endDateSec);
+    const isActiveNow =
+      startDateSec && startDateSec > 0
+        ? endDateSec && endDateSec > 0
+          ? startDateSec <= nowSecHydrate && endDateSec >= nowSecHydrate
+          : startDateSec <= nowSecHydrate && nowSecHydrate - startDateSec <= 210 * 86400
+        : undefined;
+
+    const draft: Course = {
       id,
       code: shortname,
       fullname,
       categoryId: catId,
       categoryName: catName,
       department: dept,
-      semester: 'Enrolled Course',
+      semester: dateRangeLabel || 'Enrolled Course',
       instructor: 'Faculty Lecturer',
       credits: 3,
       progress: Math.round(Number(c.progress || 0)),
       enrolled: true,
       starred: starredIds.has(id) || Boolean(c.isfavourite),
       summary: plainText(c.summary) || 'Open this module to view lecture materials, activities, and deadlines.',
-      coverImage: coverForDepartment(dept),
+      coverImage: imageFile?.fileurl
+        ? buildSafeProxyFileUrl(imageFile.fileurl)
+        : coverForDepartment(dept),
+      startDateSec,
+      endDateSec,
+      lastAccessSec,
+      dateRangeLabel,
+      isActiveNow,
     };
+    const semInfo = extractCourseSemester(draft);
+    if (semInfo.key !== 'other') {
+      draft.semester = semInfo.label;
+    }
+    return draft;
   });
 
   // Build lookup of Moodle's own actionable assignment & quiz instance IDs from timeline events
@@ -536,7 +746,16 @@ export async function hydrateLiveLmsData(
   const seenQuizIds = new Set<number>();
 
   if (courseIdChunks.length > 0) {
-    const [assignChunkResults, quizChunkResults] = await Promise.all([
+    const [courseMetaChunks, assignChunkResults, quizChunkResults] = await Promise.all([
+      Promise.all(
+        courseIdChunks.map((ids) =>
+          callMoodle<{courses?: Array<Record<string, unknown>>}>(
+            token,
+            'core_course_get_courses_by_field',
+            {field: 'ids', value: ids.join(',')},
+          ).catch(() => ({courses: []})),
+        ),
+      ),
       Promise.all(
         courseIdChunks.map((ids) =>
           callMoodle<{
@@ -562,6 +781,59 @@ export async function hydrateLiveLmsData(
         ),
       ),
     ]);
+
+    // Merge real lecturers (contacts), overview images, category names, and start/end dates from Moodle
+    const courseById = new Map<number, Course>(courses.map((c) => [c.id, c]));
+    for (const metaRes of courseMetaChunks) {
+      for (const raw of metaRes?.courses || []) {
+        const cid = Number(raw.id || 0);
+        const target = courseById.get(cid);
+        if (!target) continue;
+
+        const contacts = Array.isArray(raw.contacts)
+          ? (raw.contacts as Array<{fullname?: string}>)
+              .map((ct) => plainText(ct.fullname))
+              .filter(Boolean)
+          : [];
+        if (contacts.length > 0) {
+          target.instructor = contacts.slice(0, 3).join(', ');
+        }
+
+        const catName = plainText(raw.categoryname);
+        if (catName) {
+          target.categoryName = catName;
+        }
+
+        const startSec = raw.startdate ? Number(raw.startdate) : undefined;
+        const endSec = raw.enddate ? Number(raw.enddate) : undefined;
+        if (startSec && !target.startDateSec) target.startDateSec = startSec;
+        if (endSec && !target.endDateSec) target.endDateSec = endSec;
+        const range = formatCourseDateRange(target.startDateSec, target.endDateSec);
+        if (range) {
+          target.dateRangeLabel = range;
+          if (target.semester === 'Enrolled Course') {
+            target.semester = range;
+          }
+        }
+        if (target.startDateSec && target.startDateSec > 0) {
+          target.isActiveNow =
+            target.endDateSec && target.endDateSec > 0
+              ? target.startDateSec <= nowSecHydrate && target.endDateSec >= nowSecHydrate
+              : target.startDateSec <= nowSecHydrate &&
+                nowSecHydrate - target.startDateSec <= 210 * 86400;
+        }
+
+        const overviewFiles = Array.isArray(raw.overviewfiles)
+          ? (raw.overviewfiles as Array<{fileurl?: string; mimetype?: string}>)
+          : [];
+        const img = overviewFiles.find(
+          (f) => f.fileurl && (!f.mimetype || f.mimetype.startsWith('image/')),
+        );
+        if (img?.fileurl && target.coverImage.startsWith('/src/assets/')) {
+          target.coverImage = buildSafeProxyFileUrl(img.fileurl);
+        }
+      }
+    }
 
     const nowSec = Math.floor(Date.now() / 1000);
     for (const assignRes of assignChunkResults) {
@@ -774,8 +1046,14 @@ export async function hydrateLiveLmsData(
           if (rawScore !== null && String(g.itemmodule || '') === 'assign' && g.iteminstance) {
             const matched = assignments.find((a) => a.id === Number(g.iteminstance));
             if (matched && !matched.grade) {
-              matched.status = 'graded';
               matched.grade = `${rawScore}/${max}`;
+              if (
+                matched.submissionState !== 'draft' &&
+                matched.submissionState !== 'new' &&
+                matched.submissionState !== 'nosubmission'
+              ) {
+                matched.status = 'graded';
+              }
             }
           }
 
@@ -1392,6 +1670,104 @@ export async function updateUserProfile(
   }
 }
 
+const ALLOWED_AVATAR_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
+
+function normalizeAvatarUrl(raw: string): string | undefined {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.origin !== 'https://lms.tech.cmb.ac.lk' || parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    if (!parsed.searchParams.has('rev')) {
+      parsed.searchParams.set('rev', String(Date.now()));
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export async function updateUserProfilePicture(
+  token: string,
+  userId: number,
+  file: File,
+): Promise<{ok: boolean; avatarUrl?: string; message: string}> {
+  if (!ALLOWED_AVATAR_TYPES.has((file.type || '').toLowerCase())) {
+    return {
+      ok: false,
+      message: 'Please choose a JPG, PNG, WebP, or GIF image.',
+    };
+  }
+  if (file.size > MAX_AVATAR_BYTES) {
+    return {
+      ok: false,
+      message: 'Image must be 10 MB or smaller.',
+    };
+  }
+
+  try {
+    const uploaded = await uploadDraftFiles(token, [file], 0);
+    const res = await callMoodle<{
+      success?: boolean;
+      profileimageurl?: string;
+      warnings?: Array<{message?: string}>;
+    }>(token, 'core_user_update_picture', {
+      draftitemid: uploaded.itemid,
+      userid: userId,
+      delete: 0,
+    });
+
+    if (res && res.success === false) {
+      const warningText = res.warnings?.[0]?.message;
+      return {
+        ok: false,
+        message: warningText || 'Moodle could not update your profile picture.',
+      };
+    }
+
+    let avatarUrl =
+      typeof res?.profileimageurl === 'string'
+        ? normalizeAvatarUrl(res.profileimageurl)
+        : undefined;
+
+    if (!avatarUrl) {
+      try {
+        const siteInfo = await callMoodle<{userpictureurl?: string}>(
+          token,
+          'core_webservice_get_site_info',
+          {},
+        );
+        if (typeof siteInfo?.userpictureurl === 'string') {
+          avatarUrl = normalizeAvatarUrl(siteInfo.userpictureurl);
+        }
+      } catch {
+        // Ignore fallback refresh failure
+      }
+    }
+
+    return {
+      ok: true,
+      avatarUrl,
+      message: 'Profile picture updated on Moodle.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Could not upload profile picture to Moodle.',
+    };
+  }
+}
+
 export async function fetchConversationMessages(
   token: string,
   conversationId: number,
@@ -1822,6 +2198,34 @@ export async function fetchQuizDetails(
       : null;
 
   return {bestGrade, attempts};
+}
+
+/**
+ * Checks whether the student has at least one finished (submitted) quiz attempt.
+ * Deliberately excludes 'inprogress' or 'abandoned' attempts so peeking never ticks the quiz.
+ */
+export async function fetchQuizHasFinishedAttempt(
+  token: string,
+  quizId: number,
+  userId: number,
+): Promise<boolean> {
+  if (!token || !quizId || !userId) return false;
+  try {
+    const attemptRes = await callMoodle<{attempts?: Array<{state?: string}>}>(
+      token,
+      'mod_quiz_get_user_attempts',
+      {
+        quizid: quizId,
+        userid: userId,
+        status: 'finished',
+      },
+    );
+    return (attemptRes?.attempts || []).some(
+      (a) => String(a.state || '').toLowerCase() === 'finished',
+    );
+  } catch {
+    return false;
+  }
 }
 
 // ---------- REAL ASSIGNMENT FILE DOWNLOAD / UPLOAD / SUBMISSION ----------

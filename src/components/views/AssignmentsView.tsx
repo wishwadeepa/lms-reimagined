@@ -32,7 +32,9 @@ interface AssignmentsViewProps {
     nextStatus: Assignment['status'],
     note?: string,
     grade?: string,
+    submissionState?: Assignment['submissionState'],
   ) => void;
+  onQuizAttempted?: (quizId: number, bestGrade?: string | null) => void;
   onOpenSignIn: () => void;
 }
 
@@ -119,6 +121,7 @@ export function AssignmentsView({
   syncing = false,
   onRefresh,
   onAssignmentStatusUpdated,
+  onQuizAttempted,
   onOpenSignIn,
 }: AssignmentsViewProps) {
   const [tab, setTab] = useState<ViewTab>('all');
@@ -553,7 +556,7 @@ export function AssignmentsView({
             aria-label="Filter by course"
             value={courseFilter}
             onChange={(e) => setCourseFilter(e.target.value)}
-            className="h-10 max-w-[240px] rounded-[14px] border border-slate-900/12 bg-white/70 px-3 text-xs font-medium text-foreground focus-visible:border-sky-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900/70"
+            className="h-10 max-w-[240px] rounded-full border border-slate-900/12 bg-white px-3.5 text-xs font-medium text-foreground focus-visible:border-[var(--primary)] focus-visible:outline-none dark:border-white/12 dark:bg-[#141d2b]"
           >
             <option value="all">All courses ({courseOptions.length})</option>
             {courseOptions.map(([code, name]) => (
@@ -567,7 +570,7 @@ export function AssignmentsView({
             aria-label="Sort tasks"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as TaskSort)}
-            className="h-10 rounded-[14px] border border-slate-900/12 bg-white/70 px-3 text-xs font-medium text-foreground focus-visible:border-sky-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900/70"
+            className="h-10 rounded-full border border-slate-900/12 bg-white px-3.5 text-xs font-medium text-foreground focus-visible:border-[var(--primary)] focus-visible:outline-none dark:border-white/12 dark:bg-[#141d2b]"
           >
             <option value="due_desc">Due date: Latest</option>
             <option value="due_asc">Due date: Soonest</option>
@@ -800,6 +803,7 @@ export function AssignmentsView({
         token={token}
         userId={userId}
         onClose={() => setSelectedQuiz(null)}
+        onQuizAttempted={onQuizAttempted}
       />
     </div>
   );

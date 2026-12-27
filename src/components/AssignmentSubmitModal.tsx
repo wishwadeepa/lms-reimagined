@@ -37,6 +37,7 @@ interface AssignmentSubmitModalProps {
     nextStatus: Assignment['status'],
     note?: string,
     grade?: string,
+    submissionState?: Assignment['submissionState'],
   ) => void;
 }
 
@@ -73,9 +74,29 @@ export function AssignmentSubmitModal({
       setDetails(next);
       setOnlineText(next.onlineText || '');
       if (next.gradingStatus === 'graded' || next.gradeForDisplay) {
-        onStatusUpdated(target.id, 'graded', next.feedbackText, next.gradeForDisplay);
+        const subState: Assignment['submissionState'] =
+          next.submissionStatus === 'submitted'
+            ? 'submitted'
+            : next.submissionStatus === 'draft'
+              ? 'draft'
+              : undefined;
+        onStatusUpdated(target.id, 'graded', next.feedbackText, next.gradeForDisplay, subState);
       } else if (next.submissionStatus === 'submitted') {
-        onStatusUpdated(target.id, 'submitted', 'Submitted for grading on LMS.');
+        onStatusUpdated(
+          target.id,
+          'submitted',
+          'Submitted for grading on LMS.',
+          undefined,
+          'submitted',
+        );
+      } else if (next.submissionStatus === 'draft') {
+        onStatusUpdated(
+          target.id,
+          target.status,
+          'Draft saved — not yet submitted for grading.',
+          undefined,
+          'draft',
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load submission details.');

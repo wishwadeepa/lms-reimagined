@@ -34,7 +34,7 @@ const SheetContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'glass-surface-strong fixed inset-y-3 right-3 z-50 flex w-[calc(100%-1.5rem)] max-w-[410px] flex-col rounded-[28px] p-6 text-foreground focus:outline-none animate-sheet-in sm:inset-y-5 sm:right-5',
+        'surface-solid fixed inset-y-3 right-3 z-50 flex w-[calc(100%-1.5rem)] max-w-[410px] flex-col rounded-[34px] p-6 text-foreground focus:outline-none animate-sheet-in sm:inset-y-5 sm:right-5',
         className,
       )}
       {...props}

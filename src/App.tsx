@@ -13,11 +13,12 @@ import {
   MessageCircle,
   Moon,
   RefreshCw,
+  ScanSearch,
   Sun,
   UserCircle2,
 } from 'lucide-react';
 import {Toaster, toast} from 'sonner';
-import {EMPTY_SNAPSHOT, GUEST_USER, MEDIA_ASSETS} from './data/mockData';
+import {EMPTY_SNAPSHOT, GUEST_USER} from './data/mockData';
 import type {
   Assignment,
   CalendarEvent,
@@ -50,6 +51,7 @@ import {CourseDetailModal} from './components/CourseDetailModal';
 import {NotificationsDrawer} from './components/NotificationsDrawer';
 import {AssignmentSubmitModal} from './components/AssignmentSubmitModal';
 import {QuizRunnerModal} from './components/QuizRunnerModal';
+import {CapabilitiesCaptureModal} from './components/CapabilitiesCaptureModal';
 import {OverviewView} from './components/views/OverviewView';
 import {CoursesView} from './components/views/CoursesView';
 import {AssignmentsView} from './components/views/AssignmentsView';
@@ -63,6 +65,19 @@ import {Button} from './components/ui/button';
 import {UserAvatar} from './components/ui/avatar';
 import {Separator} from './components/ui/separator';
 import {loadBatchPreference, saveBatchPreference} from './lib/batch';
+import {getBackdropById, loadBackdropPreference, saveBackdropPreference} from './lib/backdrop';
+import {
+  applyWallpaperAccent,
+  extractWallpaperAccent,
+  getDefaultAccentPalette,
+  type WallpaperAccentPalette,
+} from './lib/accentTheme';
+import {
+  clearStoredProfileVault,
+  lockProfileVault,
+  type VaultStatus,
+} from './lib/profileVault';
+import {BackdropLayer} from './components/BackdropLayer';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
@@ -80,8 +95,25 @@ const NAV_ITEMS: Array<{
   {id: 'profile', label: 'Profile', icon: UserCircle2},
 ];
 
+const THEME_STORAGE_KEY = 'lms_theme_preference_v1';
+
+function loadThemePreference(): boolean {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === 'light') return false;
+    if (stored === 'dark') return true;
+  } catch {
+    // Ignore storage access errors
+  }
+  return true;
+}
+
 export default function App() {
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState<boolean>(() => loadThemePreference());
+  const [backdropId, setBackdropId] = useState<string>(() => loadBackdropPreference());
+  const [accentPalette, setAccentPalette] = useState<WallpaperAccentPalette>(() =>
+    getDefaultAccentPalette(),
+  );
   const [section, setSection] = useState<NavSection>('overview');
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<LmsUser>(GUEST_USER);
@@ -96,6 +128,7 @@ export default function App() {
 
   const [loginOpen, setLoginOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [activeCourse, setActiveCourse] = useState<Course | null>(null);
   const [courseModalAssignment, setCourseModalAssignment] = useState<Assignment | null>(null);
   const [courseModalQuiz, setCourseModalQuiz] = useState<QuizItem | null>(null);
@@ -103,13 +136,17 @@ export default function App() {
   const [myBatchOnly, setMyBatchOnly] = useState(true);
   const [batchOverride, setBatchOverride] = useState<string | null>(null);
   const [loadedPrefFor, setLoadedPrefFor] = useState<string | null>(null);
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus>('locked');
+  const [vaultVersion, setVaultVersion] = useState(0);
 
-  // Restore dynamic per-account batch preference whenever a student signs in
+  // Restore dynamic per-account batch preferences whenever a student signs in
   useEffect(() => {
     if (!user.isLive || !user.username) {
       setMyBatchOnly(true);
       setBatchOverride(null);
       setLoadedPrefFor(null);
+      lockProfileVault();
+      setVaultStatus('locked');
       return;
     }
     const pref = loadBatchPreference(user.username);
@@ -123,7 +160,7 @@ export default function App() {
     saveBatchPreference(user.username, {myBatchOnly, batchOverride});
   }, [user.isLive, user.username, loadedPrefFor, myBatchOnly, batchOverride]);
 
-  // Sync Tailwind v4 dark class on <html>
+  // Sync Tailwind v4 dark class on <html> and persist preference
   useEffect(() => {
     const root = document.documentElement;
     if (dark) {
@@ -131,7 +168,58 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, dark ? 'dark' : 'light');
+    } catch {
+      // Ignore storage access errors
+    }
   }, [dark]);
+
+  // Persist selected backdrop across reloads and extract matching accent palette
+  useEffect(() => {
+    saveBackdropPreference(backdropId);
+    let cancelled = false;
+    const backdrop = getBackdropById(backdropId);
+
+    void extractWallpaperAccent(backdrop.imageUrl).then((palette) => {
+      if (!cancelled) {
+        setAccentPalette(palette);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [backdropId]);
+
+  // Apply extracted wallpaper accent variables for the active light/dark mode
+  useEffect(() => {
+    applyWallpaperAccent(accentPalette, dark);
+  }, [accentPalette, dark]);
+
+  function handleChangeBackdrop(nextId: string) {
+    saveBackdropPreference(nextId);
+    setBackdropId(nextId);
+  }
+
+  function handleVaultUpdated() {
+    setVaultVersion((v) => v + 1);
+  }
+
+  function handleResetVault() {
+    if (user.username) {
+      clearStoredProfileVault(user.username);
+    } else {
+      lockProfileVault();
+    }
+    setVaultStatus('locked');
+    setVaultVersion((v) => v + 1);
+    toast.message('Encrypted vault cleared. Sign in again to create a fresh vault.');
+  }
+
+  function handleAvatarUpdated(nextAvatarUrl: string) {
+    setUser((prev) => ({...prev, avatarUrl: nextAvatarUrl}));
+  }
 
   async function refreshPublicPortalData() {
     setLoadingPublic(true);
@@ -180,13 +268,25 @@ export default function App() {
     }
   }
 
-  async function handleSignedIn(nextToken: string, nextUser: LmsUser) {
+  async function handleSignedIn(
+    nextToken: string,
+    nextUser: LmsUser,
+    nextVaultStatus: VaultStatus,
+  ) {
     setToken(nextToken);
     setUser(nextUser);
+    setVaultStatus(nextVaultStatus);
+    setVaultVersion((v) => v + 1);
+    if (nextVaultStatus === 'key_mismatch') {
+      toast.message('Your encrypted profile could not be unlocked with this sign-in.');
+    }
     await syncAccountData(nextToken, nextUser);
   }
 
   function handleSignOut() {
+    lockProfileVault();
+    setVaultStatus('locked');
+    setVaultVersion((v) => v + 1);
     setToken(null);
     setUser(GUEST_USER);
     setSnapshot((prev) => ({
@@ -195,7 +295,7 @@ export default function App() {
       categories: prev.categories,
     }));
     setActiveCourse(null);
-    toast.message('Signed out. Showing live public portal data.');
+    toast.message('Signed out. Vault locked and showing public portal data.');
     void refreshPublicPortalData();
   }
 
@@ -226,14 +326,25 @@ export default function App() {
           modules: sec.modules.map((m) => (m.id === moduleId ? {...m, completed} : m)),
         }));
         const all = nextSections.flatMap((s) => s.modules);
-        const done = all.filter((m) => m.completed).length;
+        const tracked = all.filter((m) => m.tracking);
+        const pool = tracked.length > 0 ? tracked : all;
+        const done = pool.filter((m) => m.completed).length;
         return {
           ...c,
           sections: nextSections,
-          progress: all.length > 0 ? Math.round((done / all.length) * 100) : c.progress,
+          progress: pool.length > 0 ? Math.round((done / pool.length) * 100) : c.progress,
         };
       }),
     }));
+  }
+
+  function handleCourseProgressUpdated(courseId: number, progress: number) {
+    const clamped = Math.max(0, Math.min(100, Math.round(progress)));
+    setSnapshot((prev) => ({
+      ...prev,
+      courses: prev.courses.map((c) => (c.id === courseId ? {...c, progress: clamped} : c)),
+    }));
+    setActiveCourse((prev) => (prev && prev.id === courseId ? {...prev, progress: clamped} : prev));
   }
 
   async function handleToggleStar(courseId: number, starred: boolean) {
@@ -256,6 +367,7 @@ export default function App() {
     nextStatus: Assignment['status'],
     note?: string,
     grade?: string,
+    submissionState?: Assignment['submissionState'],
   ) {
     setSnapshot((prev) => ({
       ...prev,
@@ -266,9 +378,26 @@ export default function App() {
               status: nextStatus,
               ...(note !== undefined ? {submissionNote: note} : {}),
               ...(grade !== undefined ? {grade} : {}),
+              ...(submissionState !== undefined ? {submissionState} : {}),
             }
           : a,
       ),
+    }));
+  }
+
+  function handleQuizAttempted(quizId: number, bestGrade?: string | null) {
+    setSnapshot((prev) => ({
+      ...prev,
+      quizzes: prev.quizzes.map((q) => {
+        if (q.id !== quizId) return q;
+        const nextGrade = bestGrade ?? q.bestGrade;
+        if (q.status === 'attempted' && nextGrade === q.bestGrade) return q;
+        return {
+          ...q,
+          status: 'attempted',
+          ...(nextGrade ? {bestGrade: nextGrade} : {}),
+        };
+      }),
     }));
   }
 
@@ -390,32 +519,76 @@ export default function App() {
   }
 
   function handleOpenCalendarEvent(ev: CalendarEvent) {
-    const matchedAssignment = snapshot.assignments.find(
-      (a) =>
-        a.title.toLowerCase() === ev.title.toLowerCase() ||
-        (ev.url && a.url === ev.url),
-    );
+    if (ev.courseCode === 'Personal') {
+      toast.message(ev.title, {
+        description: ev.description || `${ev.dateIso} · ${ev.timeLabel}`,
+      });
+      return;
+    }
+
+    const normalizeTitle = (value: string) =>
+      value
+        .toLowerCase()
+        .replace(/\s+(is due|should be completed by|opens|closes|starts|ends|due)\s*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const evTitle = normalizeTitle(ev.title);
+    const evCourse = ev.courseCode.trim().toLowerCase();
+
+    const matchesTitle = (itemTitle: string) => {
+      const target = normalizeTitle(itemTitle);
+      if (!target || !evTitle) return false;
+      if (target === evTitle) return true;
+      if (target.length >= 4 && evTitle.includes(target)) return true;
+      if (evTitle.length >= 4 && target.includes(evTitle)) return true;
+      return false;
+    };
+
+    const matchedAssignment =
+      snapshot.assignments.find((a) => ev.url && a.url && a.url === ev.url) ||
+      snapshot.assignments.find(
+        (a) =>
+          matchesTitle(a.title) &&
+          (!evCourse || a.courseCode.toLowerCase() === evCourse),
+      ) ||
+      snapshot.assignments.find((a) => matchesTitle(a.title));
+
     if (matchedAssignment) {
       setCourseModalAssignment(matchedAssignment);
       return;
     }
-    const matchedQuiz = snapshot.quizzes.find(
-      (q) =>
-        q.title.toLowerCase() === ev.title.toLowerCase() ||
-        (ev.url && q.url === ev.url),
-    );
+
+    const matchedQuiz =
+      snapshot.quizzes.find((q) => ev.url && q.url && q.url === ev.url) ||
+      snapshot.quizzes.find(
+        (q) =>
+          matchesTitle(q.title) &&
+          (!evCourse || q.courseCode.toLowerCase() === evCourse),
+      ) ||
+      snapshot.quizzes.find((q) => matchesTitle(q.title));
+
     if (matchedQuiz) {
       setCourseModalQuiz(matchedQuiz);
       return;
     }
+
     const matchedCourse = snapshot.courses.find(
-      (c) => c.code.toLowerCase() === ev.courseCode.toLowerCase(),
+      (c) =>
+        (evCourse && c.code.toLowerCase() === evCourse) ||
+        (evCourse && c.fullname.toLowerCase().includes(evCourse)) ||
+        (evTitle.length >= 4 && c.fullname.toLowerCase().includes(evTitle)),
     );
     if (matchedCourse) {
       setActiveCourse(matchedCourse);
       return;
     }
-    setSection('assignments');
+
+    if (ev.type === 'deadline' || ev.type === 'exam') {
+      setSection('assignments');
+      return;
+    }
+    setSection('courses');
   }
 
   function handleOpenRecentItem(item: RecentActivityItem) {
@@ -456,6 +629,7 @@ export default function App() {
           announcements={snapshot.announcements}
           loading={loadingPublic}
           dark={dark}
+          backdropId={backdropId}
           onToggleDark={() => setDark((prev) => !prev)}
           onOpenSignIn={() => setLoginOpen(true)}
         />
@@ -484,44 +658,21 @@ export default function App() {
   return (
     <div
       className={`relative min-h-screen transition-colors duration-300 ${
-        dark ? 'ambient-canvas-dark text-slate-100' : 'ambient-canvas-light text-slate-900'
+        dark ? 'ambient-canvas-dark text-white' : 'ambient-canvas-light text-slate-900'
       }`}
     >
-      {/* Luminous frosted-glass wallpaper & soft optical color orbs for real refraction */}
-      {!dark ? (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-0 opacity-75"
-          style={{
-            backgroundImage: `url(${MEDIA_ASSETS.ambientLight})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-          }}
-        />
-      ) : null}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -left-28 top-12 z-0 h-[480px] w-[480px] rounded-full bg-sky-400/24 blur-[120px] dark:bg-sky-500/20"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -right-24 top-[28%] z-0 h-[520px] w-[520px] rounded-full bg-teal-300/24 blur-[130px] dark:bg-indigo-500/18"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed bottom-0 left-[32%] z-0 h-[420px] w-[420px] rounded-full bg-indigo-200/26 blur-[120px] dark:bg-cyan-600/12"
-      />
+      <BackdropLayer backdropId={backdropId} dark={dark} />
 
       <div className="relative z-10 flex min-h-screen w-full gap-5 px-3 pb-24 pt-3 sm:px-5 sm:pt-4 lg:gap-6 lg:px-6 lg:pb-8">
         {/* Desktop Floating Translucent Sidebar */}
         <aside className="hidden w-[256px] shrink-0 lg:block">
-          <div className="glass-surface sticky top-4 flex h-[calc(100vh-2rem)] max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-[30px] p-4">
+          <div className="glass-surface sticky top-4 flex h-[calc(100vh-2rem)] max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-[34px] p-4">
             <button
               type="button"
               onClick={() => setSection('overview')}
               className="shrink-0 px-1.5 pt-1 text-left focus-visible:outline-none cursor-pointer"
             >
-              <span className="font-brand block text-[26px] font-normal leading-none tracking-normal text-foreground">
+              <span className="block text-[21px] font-bold leading-none tracking-tight text-foreground">
                 LMS Technology
               </span>
               <span className="mt-2 block text-[11px] font-medium text-muted-foreground">
@@ -543,20 +694,18 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => setSection(item.id)}
-                    className={`flex w-full items-center gap-3 rounded-[15px] px-3.5 py-2 text-sm font-medium transition-all cursor-pointer whitespace-nowrap ${
+                    className={`flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-primary text-primary-foreground shadow-sm'
-                        : 'text-slate-700 hover:bg-white/60 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white'
+                        ? 'liquid-active-pill font-semibold'
+                        : 'text-slate-800/90 hover:bg-white/45 hover:text-slate-950 dark:text-white/85 dark:hover:bg-white/12 dark:hover:text-white'
                     }`}
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-[var(--accent-foreground)]' : ''}`}
+                    />
                     <span className="flex-1 text-left">{item.label}</span>
                     {item.id === 'messages' && unreadMessages > 0 ? (
-                      <span
-                        className={`text-[11px] font-semibold tabular-nums ${
-                          active ? 'text-primary-foreground/85' : 'text-sky-600 dark:text-sky-300'
-                        }`}
-                      >
+                      <span className="text-[11px] font-semibold tabular-nums text-[var(--accent-foreground)]">
                         {unreadMessages}
                       </span>
                     ) : null}
@@ -568,7 +717,7 @@ export default function App() {
             <Separator className="my-3.5 shrink-0" />
 
             {/* Account summary glass card */}
-            <div className="shrink-0 rounded-[20px] bg-white/45 p-3 dark:bg-white/[0.06]">
+            <div className="shrink-0 rounded-[20px] bg-white/25 p-3 dark:bg-white/[0.10]">
               <button
                 type="button"
                 onClick={() => setSection('profile')}
@@ -613,10 +762,10 @@ export default function App() {
 
         {/* Main Viewport Column */}
         <div className="flex min-w-0 flex-1 flex-col gap-5">
-          {/* Clean Translucent Top Bar */}
-          <header className="glass-surface sticky top-3 z-30 flex items-center justify-between gap-4 rounded-[26px] px-4 py-3 sm:top-4 sm:px-6">
+          {/* Floating iOS 27 Liquid Glass Capsule Header */}
+          <header className="glass-surface sticky top-3 z-30 flex items-center justify-between gap-4 rounded-full px-5 py-2.5 sm:top-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="font-brand text-[22px] font-normal leading-none tracking-normal text-foreground lg:hidden whitespace-nowrap">
+              <span className="text-[19px] font-bold leading-none tracking-tight text-foreground lg:hidden whitespace-nowrap">
                 LMS Technology
               </span>
               <span className="hidden text-sm font-semibold text-foreground lg:inline whitespace-nowrap">
@@ -629,16 +778,27 @@ export default function App() {
 
             <div className="flex items-center gap-2 shrink-0">
               {user.isLive && token ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  disabled={syncing}
-                  aria-label="Sync live LMS data"
-                  onClick={() => syncAccountData(token, user)}
-                >
-                  <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setCaptureOpen(true)}
+                  >
+                    <ScanSearch className="h-3.5 w-3.5" />
+                    Capture
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    disabled={syncing}
+                    aria-label="Sync live LMS data"
+                    onClick={() => syncAccountData(token, user)}
+                  >
+                    <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                  </Button>
+                </>
               ) : null}
 
               <Button
@@ -651,7 +811,7 @@ export default function App() {
               >
                 <Bell className="h-4 w-4" />
                 {unreadCount > 0 ? (
-                  <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-sky-500" />
+                  <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--primary)]" />
                 ) : null}
               </Button>
 
@@ -689,10 +849,12 @@ export default function App() {
           </header>
 
           {/* Active Route View */}
-          <main className="flex-1 animate-glass-enter" key={section}>
+          <main className="flex-1 animate-page-fade" key={section}>
             {section === 'overview' ? (
               <OverviewView
                 user={user}
+                vaultStatus={vaultStatus}
+                vaultVersion={vaultVersion}
                 token={token}
                 publicConfig={publicConfig}
                 loadingPublic={loadingPublic}
@@ -708,6 +870,7 @@ export default function App() {
                 onOpenCourse={setActiveCourse}
                 onOpenCategory={handleOpenPublicCategory}
                 onOpenRecentItem={handleOpenRecentItem}
+                onOpenEvent={handleOpenCalendarEvent}
                 onOpenSignIn={() => setLoginOpen(true)}
               />
             ) : null}
@@ -719,6 +882,8 @@ export default function App() {
                 loadingPublic={loadingPublic}
                 initialPublicCategoryId={selectedPublicCategoryId}
                 token={token}
+                vaultStatus={vaultStatus}
+                vaultVersion={vaultVersion}
                 myBatchOnly={myBatchOnly}
                 onMyBatchOnlyChange={setMyBatchOnly}
                 batchOverride={batchOverride}
@@ -739,6 +904,7 @@ export default function App() {
                 syncing={syncing}
                 onRefresh={token ? () => void syncAccountData(token, user) : undefined}
                 onAssignmentStatusUpdated={handleAssignmentStatusUpdated}
+                onQuizAttempted={handleQuizAttempted}
                 onOpenSignIn={() => setLoginOpen(true)}
               />
             ) : null}
@@ -802,8 +968,16 @@ export default function App() {
                 quizzes={snapshot.quizzes}
                 badges={snapshot.badges}
                 dark={dark}
+                backdropId={backdropId}
+                accentHex={dark ? accentPalette.darkPrimary : accentPalette.lightPrimary}
+                vaultStatus={vaultStatus}
+                vaultVersion={vaultVersion}
                 syncing={syncing}
                 onToggleDark={() => setDark((prev) => !prev)}
+                onChangeBackdrop={handleChangeBackdrop}
+                onVaultUpdated={handleVaultUpdated}
+                onResetVault={handleResetVault}
+                onAvatarUpdated={handleAvatarUpdated}
                 onSync={() => {
                   if (token) void syncAccountData(token, user);
                 }}
@@ -821,10 +995,10 @@ export default function App() {
         </div>
       </div>
 
-      {/* Compact Mobile Bottom Navigation Bar */}
+      {/* Floating iOS 27 Liquid Glass Bottom Tab Dock */}
       <nav
         aria-label="Mobile navigation"
-        className="glass-surface-strong glass-scroll fixed inset-x-3 bottom-3 z-40 flex items-center gap-1 overflow-x-auto rounded-[24px] px-2 py-1.5 lg:hidden"
+        className="glass-surface-strong glass-scroll fixed inset-x-3 bottom-3 z-40 flex items-center gap-1 overflow-x-auto rounded-full p-1.5 lg:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -834,13 +1008,13 @@ export default function App() {
               key={`mob-${item.id}`}
               type="button"
               onClick={() => setSection(item.id)}
-              className={`flex min-w-[62px] shrink-0 flex-1 flex-col items-center gap-0.5 rounded-[16px] px-2 py-2 text-[10px] font-medium transition-colors cursor-pointer ${
+              className={`flex min-w-[60px] shrink-0 flex-1 flex-col items-center gap-0.5 rounded-full px-2.5 py-2 text-[10px] font-medium transition-all duration-150 active:scale-[0.95] cursor-pointer ${
                 active
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'liquid-active-pill font-semibold'
+                  : 'text-slate-700 hover:text-slate-950 dark:text-white/75 dark:hover:text-white'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className={`h-4 w-4 ${active ? 'text-[var(--accent-foreground)]' : ''}`} />
               <span className="whitespace-nowrap">{item.label}</span>
             </button>
           );
@@ -862,11 +1036,14 @@ export default function App() {
         onClose={() => setActiveCourse(null)}
         token={token}
         userId={user.id}
+        username={user.username}
         assignments={snapshot.assignments}
         quizzes={snapshot.quizzes}
         onToggleModuleLocal={handleToggleModuleLocal}
+        onCourseProgressUpdated={handleCourseProgressUpdated}
         onOpenAssignment={(a) => setCourseModalAssignment(a)}
         onOpenQuiz={(q) => setCourseModalQuiz(q)}
+        onQuizAttempted={handleQuizAttempted}
       />
 
       <NotificationsDrawer
@@ -891,6 +1068,13 @@ export default function App() {
         token={token}
         userId={user.id}
         onClose={() => setCourseModalQuiz(null)}
+        onQuizAttempted={handleQuizAttempted}
+      />
+
+      <CapabilitiesCaptureModal
+        open={captureOpen && user.isLive && Boolean(token)}
+        token={token}
+        onClose={() => setCaptureOpen(false)}
       />
 
       <Toaster

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {LmsPublicConfig, LmsUser} from '../types/lms';
 import {loginWithCredentials, loginWithToken} from '../services/moodleApi';
+import {unlockProfileVault, type VaultStatus} from '../lib/profileVault';
 import {
   Dialog,
   DialogContent,
@@ -26,7 +27,7 @@ interface LoginModalProps {
   open: boolean;
   onClose: () => void;
   publicConfig: LmsPublicConfig | null;
-  onSignedIn: (token: string, user: LmsUser) => void;
+  onSignedIn: (token: string, user: LmsUser, vaultStatus: VaultStatus) => void;
   onSignOut: () => void;
   currentIsLive: boolean;
 }
@@ -52,13 +53,15 @@ export function LoginModal({
     setError(null);
     setSubmitting(true);
     try {
+      const secret = mode === 'credentials' ? password : tokenInput.trim();
       const result =
         mode === 'credentials'
-          ? await loginWithCredentials(username, password)
-          : await loginWithToken(tokenInput.trim());
+          ? await loginWithCredentials(username, secret)
+          : await loginWithToken(secret);
       setPassword('');
       setTokenInput('');
-      onSignedIn(result.token, result.user);
+      const vaultStatus = await unlockProfileVault(result.user.username, secret);
+      onSignedIn(result.token, result.user, vaultStatus);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in right now.');
@@ -71,7 +74,7 @@ export function LoginModal({
     <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
       <DialogContent className="max-w-[464px]">
         <DialogHeader className="pr-8">
-          <p className="font-brand text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+          <p className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
             LMS Technology
           </p>
           <DialogTitle className="pt-2">Sign in to your account</DialogTitle>

@@ -1,7 +1,9 @@
+import {useEffect, useState} from 'react';
 import {
   ArrowRight,
   Award,
   BookOpen,
+  Cake,
   CalendarDays,
   ChevronRight,
   Clock,
@@ -12,6 +14,13 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import {MEDIA_ASSETS} from '../../data/mockData';
+import {extractCourseSemester, sortCoursesCurrentFirst} from '../../lib/batch';
+import {extractSmartGreetingName} from '../../lib/greeting';
+import {
+  checkVaultBirthdayToday,
+  readVaultGreetingName,
+  type VaultStatus,
+} from '../../lib/profileVault';
 import type {
   Announcement,
   Assignment,
@@ -32,6 +41,8 @@ import {Progress} from '../ui/progress';
 
 interface OverviewViewProps {
   user: LmsUser;
+  vaultStatus?: VaultStatus;
+  vaultVersion?: number;
   token: string | null;
   publicConfig: LmsPublicConfig | null;
   loadingPublic: boolean;
@@ -47,11 +58,14 @@ interface OverviewViewProps {
   onOpenCourse: (course: Course) => void;
   onOpenCategory: (categoryId: number) => void;
   onOpenRecentItem?: (item: RecentActivityItem) => void;
+  onOpenEvent?: (event: CalendarEvent) => void;
   onOpenSignIn: () => void;
 }
 
 export function OverviewView({
   user,
+  vaultStatus = 'locked',
+  vaultVersion = 0,
   courses,
   categories,
   assignments,
@@ -64,9 +78,35 @@ export function OverviewView({
   onOpenCourse,
   onOpenCategory,
   onOpenRecentItem,
+  onOpenEvent,
   onOpenSignIn,
 }: OverviewViewProps) {
-  const enrolledCourses = courses.filter((c) => c.enrolled);
+  const [firstName, setFirstName] = useState<string>(() => extractSmartGreetingName(user.fullname));
+  const [birthdayToday, setBirthdayToday] = useState(false);
+
+  // Just-in-time session-gated vault lookup: only fetches greeting name and a boolean birthday flag
+  useEffect(() => {
+    let cancelled = false;
+    if (!user.isLive || vaultStatus !== 'unlocked') {
+      setFirstName(extractSmartGreetingName(user.fullname));
+      setBirthdayToday(false);
+      return;
+    }
+
+    Promise.all([
+      readVaultGreetingName(user.fullname),
+      checkVaultBirthdayToday(),
+    ]).then(([resolvedName, isBday]) => {
+      if (cancelled) return;
+      setFirstName(resolvedName);
+      setBirthdayToday(isBday);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user.isLive, user.fullname, vaultStatus, vaultVersion]);
+  const enrolledCourses = sortCoursesCurrentFirst(courses.filter((c) => c.enrolled));
   const nowSec = Math.floor(Date.now() / 1000);
   const pendingAssignments = assignments.filter(
     (a) => a.status === 'due_soon' || a.status === 'upcoming' || a.status === 'overdue',
@@ -130,7 +170,6 @@ export function OverviewView({
     enrolledCourses.length > 0
       ? Math.round(enrolledCourses.reduce((sum, c) => sum + c.progress, 0) / enrolledCourses.length)
       : 0;
-  const firstName = user.fullname.split(' ')[0] || 'Student';
   const latestNotice = announcements[0] ?? null;
 
   function renderModIcon(modname: string) {
@@ -165,27 +204,39 @@ export function OverviewView({
   return (
     <div className="space-y-6">
       {/* Cinematic Architectural Glass Hero */}
-      <section className="relative overflow-hidden rounded-[32px] border border-white/70 shadow-[0_28px_72px_-28px_rgba(15,23,42,0.28)] dark:border-white/14 dark:shadow-[0_32px_80px_-28px_rgba(0,0,0,0.72)]">
+      <section className="relative overflow-hidden rounded-[36px] border border-white/40 shadow-[0_24px_64px_-24px_rgba(15,23,42,0.34)] dark:border-white/18 dark:shadow-[0_28px_72px_-24px_rgba(2,6,23,0.68)]">
         <img
           src={MEDIA_ASSETS.campusHero}
           alt="Faculty of Technology, University of Colombo"
           referrerPolicy="no-referrer"
           className="absolute inset-0 h-full w-full object-cover object-center"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/88 via-slate-950/58 to-slate-950/24" />
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-slate-950/20" />
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/72 via-slate-950/38 to-slate-950/10" />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/64 via-transparent to-slate-950/12" />
 
         <div className="relative flex min-h-[250px] flex-col justify-between gap-6 p-7 sm:min-h-[280px] sm:p-9 lg:flex-row lg:items-end lg:p-10">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium tracking-wide text-white/75">
-              Faculty of Technology · University of Colombo
+            <p className="flex flex-wrap items-center gap-2 text-xs font-medium tracking-wide text-white/75">
+              <span>Faculty of Technology · University of Colombo</span>
+              {birthdayToday ? (
+                <span className="inline-flex items-center gap-1.5 text-amber-200">
+                  <Cake className="h-3.5 w-3.5" />
+                  Birthday today
+                </span>
+              ) : null}
             </p>
             <h1 className="mt-2 text-balance text-[clamp(2rem,3.6vw,3rem)] font-bold leading-[1.08] tracking-[-0.025em] text-white">
-              {user.isLive ? `Welcome back, ${firstName}` : 'Welcome to LMS Technology'}
+              {user.isLive
+                ? birthdayToday
+                  ? `Happy Birthday, ${firstName}!`
+                  : `Welcome back, ${firstName}`
+                : 'Welcome to LMS Technology'}
             </h1>
             <p className="mt-2.5 max-w-xl text-pretty text-sm leading-relaxed text-white/80 sm:text-[15px]">
               {user.isLive
-                ? `${enrolledCourses.length} enrolled courses · ${pendingAssignments.length} pending tasks · ${avgProgress}% average progress`
+                ? birthdayToday
+                  ? `Wishing you a wonderful year ahead · ${enrolledCourses.length} courses · ${pendingAssignments.length} pending tasks`
+                  : `${enrolledCourses.length} enrolled courses · ${pendingAssignments.length} pending tasks · ${avgProgress}% average progress`
                 : 'Sign in with your university account to sync courses, assignments, and grades.'}
             </p>
 
@@ -229,9 +280,9 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('announcements')}
-              className="group flex w-full max-w-sm items-center gap-3.5 rounded-[22px] border border-white/22 bg-slate-950/38 px-4 py-3.5 text-left backdrop-blur-2xl transition-all duration-200 hover:border-white/38 hover:bg-slate-950/52 cursor-pointer"
+              className="group flex w-full max-w-sm items-center gap-3.5 rounded-full border border-white/30 bg-slate-950/32 px-4 py-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.42)] backdrop-blur-2xl transition-all duration-200 hover:border-white/45 hover:bg-slate-950/46 cursor-pointer"
             >
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-white/14 text-white">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/18 text-white">
                 <Megaphone className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
@@ -252,15 +303,15 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => onNavigate('courses')}
-            className="glass-surface glass-interactive flex items-center justify-between rounded-[24px] p-5 text-left cursor-pointer"
+            className="surface-solid glass-interactive flex items-center justify-between rounded-[26px] p-5 text-left cursor-pointer"
           >
             <div>
               <p className="text-xs font-medium text-muted-foreground">Enrolled courses</p>
-              <p className="mt-1.5 text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+              <p className="mt-1.5 text-3xl font-bold tracking-[-0.03em] tabular-nums text-foreground">
                 {enrolledCourses.length}
               </p>
             </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-sky-500/12 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent-surface)] text-[var(--accent-foreground)]">
               <BookOpen className="h-5 w-5" />
             </div>
           </button>
@@ -268,15 +319,15 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => onNavigate('assignments')}
-            className="glass-surface glass-interactive flex items-center justify-between rounded-[24px] p-5 text-left cursor-pointer"
+            className="surface-solid glass-interactive flex items-center justify-between rounded-[26px] p-5 text-left cursor-pointer"
           >
             <div>
               <p className="text-xs font-medium text-muted-foreground">Pending tasks</p>
-              <p className="mt-1.5 text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+              <p className="mt-1.5 text-3xl font-bold tracking-[-0.03em] tabular-nums text-foreground">
                 {pendingAssignments.length}
               </p>
             </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-amber-500/12 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#ff9500]/14 text-[#e08200] dark:bg-[#ff9f0a]/20 dark:text-[#ffb340]">
               <FileCheck2 className="h-5 w-5" />
             </div>
           </button>
@@ -284,15 +335,15 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => onNavigate('grades')}
-            className="glass-surface glass-interactive flex items-center justify-between rounded-[24px] p-5 text-left cursor-pointer"
+            className="surface-solid glass-interactive flex items-center justify-between rounded-[26px] p-5 text-left cursor-pointer"
           >
             <div>
               <p className="text-xs font-medium text-muted-foreground">Average progress</p>
-              <p className="mt-1.5 text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+              <p className="mt-1.5 text-3xl font-bold tracking-[-0.03em] tabular-nums text-foreground">
                 {avgProgress}%
               </p>
             </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#34c759]/14 text-[#249e44] dark:bg-[#30d158]/20 dark:text-[#4ade80]">
               <Award className="h-5 w-5" />
             </div>
           </button>
@@ -300,15 +351,15 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => onNavigate('calendar')}
-            className="glass-surface glass-interactive flex items-center justify-between rounded-[24px] p-5 text-left cursor-pointer"
+            className="surface-solid glass-interactive flex items-center justify-between rounded-[26px] p-5 text-left cursor-pointer"
           >
             <div>
               <p className="text-xs font-medium text-muted-foreground">Upcoming events</p>
-              <p className="mt-1.5 text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+              <p className="mt-1.5 text-3xl font-bold tracking-[-0.03em] tabular-nums text-foreground">
                 {events.length}
               </p>
             </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#5856d6]/14 text-[#5856d6] dark:bg-[#5e5ce6]/22 dark:text-[#8e8cff]">
               <CalendarDays className="h-5 w-5" />
             </div>
           </button>
@@ -352,7 +403,7 @@ export function OverviewView({
                       key={course.id}
                       type="button"
                       onClick={() => onOpenCourse(course)}
-                      className="glass-surface-subtle glass-interactive group flex flex-col overflow-hidden rounded-[22px] text-left cursor-pointer"
+                      className="surface-inset glass-interactive group flex flex-col overflow-hidden rounded-[22px] text-left cursor-pointer"
                     >
                       <div className="relative h-32 overflow-hidden">
                         <CourseImage
@@ -362,9 +413,14 @@ export function OverviewView({
                           className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/78 via-slate-950/20 to-transparent" />
-                        <span className="absolute bottom-2.5 left-3.5 font-mono text-[11px] font-medium text-white/92">
-                          {course.code}
-                        </span>
+                        <div className="absolute inset-x-3.5 bottom-2.5 flex items-center justify-between gap-2 text-[11px] font-medium text-white/95">
+                          <span className="truncate">{course.code}</span>
+                          {extractCourseSemester(course).shortLabel ? (
+                            <span className="shrink-0 opacity-90">
+                              {extractCourseSemester(course).shortLabel}
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                       <div className="flex flex-1 flex-col justify-between p-4">
                         <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-foreground">
@@ -396,7 +452,7 @@ export function OverviewView({
                     key={cat.id}
                     type="button"
                     onClick={() => onOpenCategory(cat.id)}
-                    className="rounded-[20px] bg-white/45 p-4 text-left transition-colors hover:bg-white/70 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                    className="rounded-[20px] bg-white/25 p-4 text-left transition-colors hover:bg-white/45 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
                   >
                     <p className="text-sm font-semibold text-foreground">{cat.shortLabel}</p>
                     <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{cat.name}</p>
@@ -517,12 +573,20 @@ export function OverviewView({
             ) : (
               <div className="mt-3 divide-y divide-slate-900/7 dark:divide-white/8">
                 {events.slice(0, 4).map((ev) => (
-                  <div key={ev.id} className="py-3">
-                    <p className="text-sm font-medium text-foreground">{ev.title}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                      {ev.dateIso} · {ev.timeLabel} · {ev.courseCode}
-                    </p>
-                  </div>
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => (onOpenEvent ? onOpenEvent(ev) : onNavigate('calendar'))}
+                    className="flex w-full items-center justify-between gap-3 py-3 text-left transition-opacity hover:opacity-75 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-foreground">{ev.title}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                        {ev.dateIso} · {ev.timeLabel} · {ev.courseCode}
+                      </p>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" />
+                  </button>
                 ))}
               </div>
             )}

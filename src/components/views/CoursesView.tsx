@@ -18,7 +18,13 @@ import {
   extractCoursePeriod,
   extractCoursePrefix,
   extractCourseSemester,
+  extractCourseYear,
+  sortCoursesCurrentFirst,
 } from '../../lib/batch';
+import {
+  readVaultAcademicContext,
+  type VaultStatus,
+} from '../../lib/profileVault';
 import {fetchPublicCategoryDetail} from '../../services/moodleApi';
 import {CourseImage} from '../CourseImage';
 import {Card} from '../ui/card';
@@ -34,6 +40,8 @@ interface CoursesViewProps {
   loadingPublic: boolean;
   initialPublicCategoryId?: number | null;
   token: string | null;
+  vaultStatus?: VaultStatus;
+  vaultVersion?: number;
   myBatchOnly?: boolean;
   onMyBatchOnlyChange?: (next: boolean) => void;
   batchOverride?: string | null;
@@ -49,6 +57,8 @@ export function CoursesView({
   loadingPublic,
   initialPublicCategoryId = null,
   token,
+  vaultStatus = 'locked',
+  vaultVersion = 0,
   myBatchOnly: controlledMyBatchOnly,
   onMyBatchOnlyChange,
   batchOverride: controlledBatchOverride,
@@ -57,10 +67,27 @@ export function CoursesView({
   onToggleStar,
   onOpenSignIn,
 }: CoursesViewProps) {
+  const [savedStream, setSavedStream] = useState<string>('');
+
+  // Just-in-time session-gated read of ONLY the academic context section
+  useEffect(() => {
+    let cancelled = false;
+    if (vaultStatus !== 'unlocked') {
+      setSavedStream('');
+      return;
+    }
+    void readVaultAcademicContext().then((academic) => {
+      if (cancelled) return;
+      setSavedStream(academic?.degreeStream?.trim().toUpperCase() || '');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [vaultStatus, vaultVersion]);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'all' | 'in_progress' | 'completed' | 'starred'>('all');
   const [activeCategory, setActiveCategory] = useState<string>('all');
-  const [activeSemester, setActiveSemester] = useState<string>('all');
+  const [activeYear, setActiveYear] = useState<string>('all');
   const [activePrefix, setActivePrefix] = useState<string>('all');
   const [activePeriod, setActivePeriod] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'default' | 'name' | 'progress_desc' | 'progress_asc'>(
@@ -201,18 +228,29 @@ export function CoursesView({
       });
   }, [baseCourses]);
 
-  const semesterOptions = useMemo(() => {
+  const yearOptions = useMemo(() => {
     const map = new Map<string, {key: string; label: string; sortOrder: number; count: number}>();
     for (const c of baseCourses) {
-      const info = extractCourseSemester(c);
+      const info = extractCourseYear(c);
       const existing = map.get(info.key);
       if (existing) existing.count += 1;
       else map.set(info.key, {key: info.key, label: info.label, sortOrder: info.sortOrder, count: 1});
     }
-    return Array.from(map.values()).sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label),
-    );
+    // Highest year first (Year 4 -> Year 3 -> Year 2 -> Year 1 -> General / Other)
+    return Array.from(map.values()).sort((a, b) => {
+      if (b.sortOrder !== a.sortOrder) return b.sortOrder - a.sortOrder;
+      return a.label.localeCompare(b.label);
+    });
   }, [baseCourses]);
+
+  const hasStreamMatch = useMemo(() => {
+    if (!savedStream || savedStream === 'OTHER') return false;
+    return baseCourses.some(
+      (c) =>
+        extractCoursePrefix(c) === savedStream ||
+        c.department.toUpperCase() === savedStream,
+    );
+  }, [baseCourses, savedStream]);
 
   // Clear stale secondary filters whenever the base pool shifts
   useEffect(() => {
@@ -225,13 +263,10 @@ export function CoursesView({
   }, [activeCategory, categoryOptions]);
 
   useEffect(() => {
-    if (
-      activeSemester !== 'all' &&
-      !semesterOptions.some((opt) => opt.key === activeSemester)
-    ) {
-      setActiveSemester('all');
+    if (activeYear !== 'all' && !yearOptions.some((opt) => opt.key === activeYear)) {
+      setActiveYear('all');
     }
-  }, [activeSemester, semesterOptions]);
+  }, [activeYear, yearOptions]);
 
   useEffect(() => {
     if (batchFilterActive && activePeriod !== 'all') {
@@ -263,7 +298,7 @@ export function CoursesView({
         const label = (c.categoryName || '').trim() || 'General';
         if (label !== activeCategory) return false;
       }
-      if (activeSemester !== 'all' && extractCourseSemester(c).key !== activeSemester) {
+      if (activeYear !== 'all' && extractCourseYear(c).key !== activeYear) {
         return false;
       }
       if (!batchFilterActive && activePeriod !== 'all' && extractCoursePeriod(c) !== activePeriod) {
@@ -282,17 +317,22 @@ export function CoursesView({
         c.summary.toLowerCase().includes(q)
       );
     });
-    const sorted = [...list];
-    if (sortBy === 'name') sorted.sort((a, b) => a.fullname.localeCompare(b.fullname));
-    if (sortBy === 'progress_desc') sorted.sort((a, b) => b.progress - a.progress);
-    if (sortBy === 'progress_asc') sorted.sort((a, b) => a.progress - b.progress);
-    return sorted;
+    if (sortBy === 'name') {
+      return [...list].sort((a, b) => a.fullname.localeCompare(b.fullname));
+    }
+    if (sortBy === 'progress_desc') {
+      return [...list].sort((a, b) => b.progress - a.progress);
+    }
+    if (sortBy === 'progress_asc') {
+      return [...list].sort((a, b) => a.progress - b.progress);
+    }
+    return sortCoursesCurrentFirst(list);
   }, [
     baseCourses,
     query,
     scope,
     activeCategory,
-    activeSemester,
+    activeYear,
     batchFilterActive,
     activePeriod,
     activePrefix,
@@ -303,7 +343,7 @@ export function CoursesView({
     query.trim().length > 0 ||
     scope !== 'all' ||
     activeCategory !== 'all' ||
-    activeSemester !== 'all' ||
+    activeYear !== 'all' ||
     (!batchFilterActive && activePeriod !== 'all') ||
     activePrefix !== 'all' ||
     sortBy !== 'default';
@@ -312,7 +352,7 @@ export function CoursesView({
     setQuery('');
     setScope('all');
     setActiveCategory('all');
-    setActiveSemester('all');
+    setActiveYear('all');
     setActivePeriod('all');
     setActivePrefix('all');
     setSortBy('default');
@@ -409,7 +449,7 @@ export function CoursesView({
                   key={cat.id}
                   type="button"
                   onClick={() => setBrowseCatId(cat.id)}
-                  className="glass-surface glass-interactive group flex flex-col justify-between overflow-hidden rounded-[26px] text-left cursor-pointer"
+                  className="surface-solid glass-interactive group flex flex-col justify-between overflow-hidden rounded-[26px] text-left cursor-pointer"
                 >
                   {cat.coverImage ? (
                     <div className="relative h-32 overflow-hidden">
@@ -486,7 +526,7 @@ export function CoursesView({
                       key={sub.id}
                       type="button"
                       onClick={() => setBrowseCatId(sub.id)}
-                      className="glass-surface glass-interactive flex items-center justify-between gap-3 rounded-[20px] p-4 text-left cursor-pointer"
+                      className="surface-solid glass-interactive flex items-center justify-between gap-3 rounded-[20px] p-4 text-left cursor-pointer"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-sky-500/12 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300">
@@ -551,9 +591,9 @@ export function CoursesView({
     );
   }
 
-  // Signed-in view: strictly enrolled courses with dynamic batch-year toggle & semester filter
+  // Signed-in view: strictly enrolled courses with dynamic batch-year toggle & year filter
   const showPeriodChips = !batchFilterActive && periodOptions.length > 1;
-  const showSemesterSelect = semesterOptions.length > 1;
+  const showYearSelect = yearOptions.length > 1;
   const showCategorySelect = categoryOptions.length > 1;
   const showPrefixSelect = prefixOptions.length > 1;
   const canSetSelectedAsMyYear =
@@ -696,20 +736,34 @@ export function CoursesView({
             ) : null}
           </div>
 
-          {showSemesterSelect ? (
+          {showYearSelect ? (
             <select
-              aria-label="Filter by semester"
-              value={activeSemester}
-              onChange={(e) => setActiveSemester(e.target.value)}
-              className="h-10 rounded-[14px] border border-slate-900/12 bg-white/70 px-3 text-xs font-medium text-foreground focus-visible:border-sky-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900/70"
+              aria-label="Filter by year"
+              value={activeYear}
+              onChange={(e) => setActiveYear(e.target.value)}
+              className="h-10 rounded-full border border-slate-900/12 bg-white px-3.5 text-xs font-medium text-foreground focus-visible:border-[var(--primary)] focus-visible:outline-none dark:border-white/12 dark:bg-[#141d2b]"
             >
-              <option value="all">All semesters ({baseCourses.length})</option>
-              {semesterOptions.map((sem) => (
-                <option key={sem.key} value={sem.key}>
-                  {sem.label} ({sem.count})
+              <option value="all">All years ({baseCourses.length})</option>
+              {yearOptions.map((yr) => (
+                <option key={yr.key} value={yr.key}>
+                  {yr.label} ({yr.count})
                 </option>
               ))}
             </select>
+          ) : null}
+
+          {hasStreamMatch && prefixOptions.some((opt) => opt.label === savedStream) ? (
+            <Button
+              type="button"
+              variant={activePrefix === savedStream ? 'default' : 'secondary'}
+              size="sm"
+              className="h-10"
+              onClick={() =>
+                setActivePrefix((prev) => (prev === savedStream ? 'all' : savedStream))
+              }
+            >
+              {savedStream} stream
+            </Button>
           ) : null}
 
           {showCategorySelect ? (
@@ -717,7 +771,7 @@ export function CoursesView({
               aria-label="Filter by category"
               value={activeCategory}
               onChange={(e) => setActiveCategory(e.target.value)}
-              className="h-10 rounded-[14px] border border-slate-900/12 bg-white/70 px-3 text-xs font-medium text-foreground focus-visible:border-sky-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900/70"
+              className="h-10 rounded-full border border-slate-900/12 bg-white px-3.5 text-xs font-medium text-foreground focus-visible:border-[var(--primary)] focus-visible:outline-none dark:border-white/12 dark:bg-[#141d2b]"
             >
               <option value="all">All categories ({baseCourses.length})</option>
               {categoryOptions.map((cat) => (
@@ -733,7 +787,7 @@ export function CoursesView({
               aria-label="Filter by subject code"
               value={activePrefix}
               onChange={(e) => setActivePrefix(e.target.value)}
-              className="h-10 rounded-[14px] border border-slate-900/12 bg-white/70 px-3 text-xs font-medium text-foreground focus-visible:border-sky-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900/70"
+              className="h-10 rounded-full border border-slate-900/12 bg-white px-3.5 text-xs font-medium text-foreground focus-visible:border-[var(--primary)] focus-visible:outline-none dark:border-white/12 dark:bg-[#141d2b]"
             >
               <option value="all">All subjects ({baseCourses.length})</option>
               {prefixOptions.map((opt) => (
@@ -750,9 +804,9 @@ export function CoursesView({
             onChange={(e) =>
               setSortBy(e.target.value as 'default' | 'name' | 'progress_desc' | 'progress_asc')
             }
-            className="h-10 rounded-[14px] border border-slate-900/12 bg-white/70 px-3 text-xs font-medium text-foreground focus-visible:border-sky-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900/70"
+            className="h-10 rounded-full border border-slate-900/12 bg-white px-3.5 text-xs font-medium text-foreground focus-visible:border-[var(--primary)] focus-visible:outline-none dark:border-white/12 dark:bg-[#141d2b]"
           >
-            <option value="default">Sort: Default</option>
+            <option value="default">Sort: Current sem first</option>
             <option value="name">Sort: Name (A–Z)</option>
             <option value="progress_desc">Sort: Highest progress</option>
             <option value="progress_asc">Sort: Lowest progress</option>
@@ -894,11 +948,12 @@ export function CoursesView({
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs text-muted-foreground">
-                    <span className="font-mono">{course.code}</span>
+                    <span className="font-semibold text-foreground/85">{course.code}</span>
                     {extractCourseSemester(course).shortLabel
                       ? ` · ${extractCourseSemester(course).shortLabel}`
-                      : ''}{' '}
-                    · {course.categoryName}
+                      : ''}
+                    {course.dateRangeLabel ? ` · ${course.dateRangeLabel}` : ''} ·{' '}
+                    {course.categoryName}
                   </p>
                   <h3 className="mt-0.5 truncate text-[15px] font-semibold text-foreground">
                     {course.fullname}
@@ -937,7 +992,7 @@ export function CoursesView({
           {filtered.map((course) => (
             <div
               key={course.id}
-              className="glass-surface glass-interactive group relative flex flex-col overflow-hidden rounded-[26px] text-left"
+              className="surface-solid glass-interactive group relative flex flex-col overflow-hidden rounded-[26px] text-left"
             >
               <button
                 type="button"
@@ -968,20 +1023,24 @@ export function CoursesView({
                     className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/78 via-slate-950/22 to-transparent" />
-                  <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs font-medium text-white/90">
-                    <span className="font-mono">{course.code}</span>
+                  <div className="bottom-3 left-4 right-4 absolute flex items-center justify-between text-xs font-medium text-white/95">
+                    <span>{course.code}</span>
                     <span>
-                      {extractCourseSemester(course).shortLabel ||
-                        (extractCoursePeriod(course) !== 'Other'
+                      {extractCourseYear(course).label !== 'General / Other'
+                        ? extractCourseYear(course).label
+                        : extractCoursePeriod(course) !== 'Other'
                           ? extractCoursePeriod(course)
-                          : course.department)}
+                          : course.department}
                     </span>
                   </div>
                 </div>
 
                 <div className="flex flex-1 flex-col justify-between p-5">
                   <div>
-                    <p className="text-xs text-muted-foreground">{course.categoryName}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {course.categoryName}
+                      {course.dateRangeLabel ? ` · ${course.dateRangeLabel}` : ''}
+                    </p>
                     <h3 className="mt-1 line-clamp-2 text-base font-semibold leading-snug text-foreground">
                       {course.fullname}
                     </h3>

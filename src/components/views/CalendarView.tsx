@@ -1,5 +1,5 @@
 import {useMemo, useState, type FormEvent} from 'react';
-import {ChevronLeft, ChevronRight, Download, Plus, Trash2} from 'lucide-react';
+import {ChevronLeft, ChevronRight, Download, ExternalLink, Plus, Trash2} from 'lucide-react';
 import type {CalendarEvent} from '../../types/lms';
 import {Card} from '../ui/card';
 import {Button} from '../ui/button';
@@ -25,6 +25,16 @@ const TYPE_LABEL: Record<CalendarEvent['type'], string> = {
   exam: 'Exam',
   notice: 'Notice',
 };
+
+function getSafeExternalUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 export function CalendarView({
   events,
@@ -166,7 +176,7 @@ export function CalendarView({
                   isSelected
                     ? 'bg-primary text-primary-foreground shadow-sm'
                     : dayEvents.length > 0
-                      ? 'bg-white/65 font-semibold text-foreground hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/16'
+                      ? 'bg-white/35 font-semibold text-foreground hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/16'
                       : 'text-slate-700 hover:bg-slate-900/5 dark:text-slate-300 dark:hover:bg-white/8'
                 }`}
               >
@@ -212,46 +222,84 @@ export function CalendarView({
               ) : null}
             </div>
           ) : (
-            selectedEvents.map((ev) => (
-              <div
-                key={ev.id}
-                className="rounded-[20px] bg-slate-900/[0.035] p-4 dark:bg-white/[0.05]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    {TYPE_LABEL[ev.type]} · {ev.courseCode}
+            selectedEvents.map((ev) => {
+              const isPersonal = ev.courseCode === 'Personal';
+              const clickable = Boolean(onOpenEvent && !isPersonal);
+              const safeUrl = !isPersonal ? getSafeExternalUrl(ev.url) : null;
+
+              return (
+                <div
+                  key={ev.id}
+                  role={clickable ? 'button' : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  onClick={clickable ? () => onOpenEvent?.(ev) : undefined}
+                  onKeyDown={
+                    clickable
+                      ? (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenEvent?.(ev);
+                          }
+                        }
+                      : undefined
+                  }
+                  className={`group rounded-[20px] bg-slate-900/[0.035] p-4 transition-all dark:bg-white/[0.05] ${
+                    clickable
+                      ? 'cursor-pointer hover:bg-white/55 hover:ring-1 hover:ring-[var(--primary)]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/[0.10]'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      {TYPE_LABEL[ev.type]} · {ev.courseCode}
+                    </p>
+                    <div className="flex items-center gap-1">
+                      {safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Open ${ev.title} on Moodle`}
+                          className="rounded-lg p-1 text-muted-foreground transition-colors hover:bg-slate-900/10 hover:text-foreground dark:hover:bg-white/10"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      ) : null}
+                      {isPersonal ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onDeleteEvent(ev.id);
+                          }}
+                          aria-label={`Delete ${ev.title}`}
+                          className="rounded-lg p-1 text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      ) : clickable ? (
+                        <ChevronRight className="h-4 w-4 text-muted-foreground/70 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                      ) : null}
+                    </div>
+                  </div>
+                  <h3 className="mt-1 text-sm font-semibold text-foreground">{ev.title}</h3>
+                  <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                    {ev.timeLabel} · {ev.location}
                   </p>
-                  {ev.courseCode === 'Personal' ? (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteEvent(ev.id)}
-                      aria-label={`Delete ${ev.title}`}
-                      className="rounded-lg p-1 text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  {ev.description ? (
+                    <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {ev.description}
+                    </p>
+                  ) : null}
+                  {clickable ? (
+                    <p className="mt-2.5 text-xs font-medium text-[var(--accent-foreground)]">
+                      Open item
+                    </p>
                   ) : null}
                 </div>
-                <h3 className="mt-1 text-sm font-semibold text-foreground">{ev.title}</h3>
-                <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                  {ev.timeLabel} · {ev.location}
-                </p>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  {ev.description}
-                </p>
-                {onOpenEvent && ev.courseCode !== 'Personal' ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="mt-2 h-7 px-2 text-xs"
-                    onClick={() => onOpenEvent(ev)}
-                  >
-                    Open in app
-                  </Button>
-                ) : null}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </Card>

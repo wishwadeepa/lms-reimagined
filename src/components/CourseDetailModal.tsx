@@ -38,10 +38,19 @@ import {
   fetchCourseSections,
   fetchCourseUrls,
   fetchForumDiscussionPosts,
+  fetchQuizHasFinishedAttempt,
+  logModuleView,
   replyToForumPost,
   safeThirdPartyHref,
   updateActivityCompletion,
 } from '../services/moodleApi';
+import {
+  clearCourseStudyChecks,
+  computeHybridCourseProgress,
+  getModuleCompletionInfo,
+  loadCourseStudyChecks,
+  setCourseStudyCheck,
+} from '../lib/studyProgress';
 import {CourseImage} from './CourseImage';
 import {Dialog, DialogContent, DialogTitle} from './ui/dialog';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from './ui/tabs';
@@ -55,11 +64,14 @@ interface CourseDetailModalProps {
   onClose: () => void;
   token: string | null;
   userId: number;
+  username?: string;
   assignments?: Assignment[];
   quizzes?: QuizItem[];
   onToggleModuleLocal: (courseId: number, moduleId: number, completed: boolean) => void;
+  onCourseProgressUpdated?: (courseId: number, progress: number) => void;
   onOpenAssignment?: (assignment: Assignment) => void;
   onOpenQuiz?: (quiz: QuizItem) => void;
+  onQuizAttempted?: (quizId: number, bestGrade?: string | null) => void;
 }
 
 export function CourseDetailModal({
@@ -67,14 +79,20 @@ export function CourseDetailModal({
   onClose,
   token,
   userId,
+  username = '',
   assignments = [],
   quizzes = [],
   onToggleModuleLocal,
+  onCourseProgressUpdated,
   onOpenAssignment,
   onOpenQuiz,
+  onQuizAttempted,
 }: CourseDetailModalProps) {
   const [tab, setTab] = useState<'modules' | 'forums' | 'notes'>('modules');
   const [sections, setSections] = useState<CourseSection[]>([]);
+  const [localChecks, setLocalChecks] = useState<Set<number>>(() => new Set());
+  const [finishedQuizIds, setFinishedQuizIds] = useState<Set<number>>(() => new Set());
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [pages, setPages] = useState<CoursePageItem[]>([]);
   const [courseUrls, setCourseUrls] = useState<CourseUrlItem[]>([]);
   const [activePage, setActivePage] = useState<CoursePageItem | null>(null);
@@ -97,8 +115,12 @@ export function CourseDetailModal({
 
   useEffect(() => {
     if (!course) return;
+    let cancelled = false;
     setTab('modules');
     setActivePage(null);
+    setLocalChecks(loadCourseStudyChecks(username, course.id));
+    setFinishedQuizIds(new Set());
+    setTogglingId(null);
     setExpandedDiscussionId(null);
     setDiscussionPosts([]);
     setReplyDraft('');
@@ -107,10 +129,44 @@ export function CourseDetailModal({
     if (token) {
       setLoading(true);
       setLoadingExtras(true);
-      fetchCourseSections(token, course.id)
-        .then((data) => setSections(data))
-        .catch(() => setSections(course.sections || []))
-        .finally(() => setLoading(false));
+      fetchCourseSections(token, course.id, userId)
+        .then((data) => {
+          if (cancelled) return;
+          setSections(data);
+          // Check strictly finished quiz attempts (never in-progress peeks)
+          const quizIdsToCheck = Array.from(
+            new Set(
+              data
+                .flatMap((s) => s.modules)
+                .filter((m) => m.modname === 'quiz' && !m.completed && m.instance)
+                .map((m) => Number(m.instance))
+                .filter((id) => id > 0),
+            ),
+          );
+          if (quizIdsToCheck.length > 0) {
+            Promise.all(
+              quizIdsToCheck.map(async (quizId) => ({
+                quizId,
+                finished: await fetchQuizHasFinishedAttempt(token, quizId, userId),
+              })),
+            ).then((results) => {
+              if (cancelled) return;
+              const finished = results.filter((r) => r.finished).map((r) => r.quizId);
+              if (finished.length > 0) {
+                setFinishedQuizIds(new Set(finished));
+                for (const id of finished) {
+                  onQuizAttempted?.(id);
+                }
+              }
+            });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setSections(course.sections || []);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
 
       Promise.all([
         fetchCourseNotes(token, course.id, userId),
@@ -119,6 +175,7 @@ export function CourseDetailModal({
         fetchCourseUrls(token, course.id),
       ])
         .then(([loadedNotes, forumData, loadedPages, loadedUrls]) => {
+          if (cancelled) return;
           setNotes(loadedNotes);
           setForumId(forumData.forumId);
           setForumName(forumData.forumName);
@@ -126,7 +183,9 @@ export function CourseDetailModal({
           setPages(loadedPages);
           setCourseUrls(loadedUrls);
         })
-        .finally(() => setLoadingExtras(false));
+        .finally(() => {
+          if (!cancelled) setLoadingExtras(false);
+        });
     } else {
       setSections(course.sections || []);
       setPages([]);
@@ -138,7 +197,10 @@ export function CourseDetailModal({
       setLoading(false);
       setLoadingExtras(false);
     }
-  }, [course, token, userId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [course, token, userId, username]);
 
   async function handleToggleDiscussion(d: ForumDiscussionItem) {
     if (expandedDiscussionId === d.id) {
@@ -222,28 +284,94 @@ export function CourseDetailModal({
   }
 
   async function handleToggle(mod: CourseModule) {
-    if (!course) return;
-    const next = !mod.completed;
-    setSections((prev) =>
-      prev.map((sec) => ({
-        ...sec,
-        modules: sec.modules.map((m) => (m.id === mod.id ? {...m, completed: next} : m)),
-      })),
+    if (!course || togglingId === mod.id) return;
+
+    const info = getModuleCompletionInfo(
+      mod,
+      course.id,
+      localChecks,
+      assignments,
+      quizzes,
+      finishedQuizIds,
     );
-    onToggleModuleLocal(course.id, mod.id, next);
-    if (token && mod.cmid) {
-      const ok = await updateActivityCompletion(token, mod.cmid, next);
-      if (ok) {
-        toast.success(next ? 'Marked complete on LMS' : 'Marked incomplete on LMS');
-      } else {
-        toast.error('Updated locally; manual completion may be disabled for this activity.');
+    if (!info.trackable) return;
+
+    // Auto-completed or submitted/attempted items on Moodle cannot be unchecked via Moodle API,
+    // so only allow toggling personal covered check if not locked complete on Moodle.
+    const next = !info.done;
+
+    // 1. If Moodle supports manual completion for this activity, sync straight to Moodle first
+    if (token && mod.cmid && mod.completionMode === 'manual') {
+      setTogglingId(mod.id);
+      const prevMoodle = mod.completed;
+      setSections((prev) =>
+        prev.map((sec) => ({
+          ...sec,
+          modules: sec.modules.map((m) => (m.id === mod.id ? {...m, completed: next} : m)),
+        })),
+      );
+      onToggleModuleLocal(course.id, mod.id, next);
+      try {
+        const result = await updateActivityCompletion(token, mod.cmid, next);
+        if (result.ok) {
+          const updatedChecks = setCourseStudyCheck(username, course.id, mod.id, next);
+          setLocalChecks(updatedChecks);
+          toast.success(next ? 'Completed & synced with Moodle' : 'Unchecked & synced with Moodle');
+        } else {
+          // Revert Moodle flag, keep personal checklist consistent with user intent
+          setSections((prev) =>
+            prev.map((sec) => ({
+              ...sec,
+              modules: sec.modules.map((m) =>
+                m.id === mod.id ? {...m, completed: prevMoodle} : m,
+              ),
+            })),
+          );
+          onToggleModuleLocal(course.id, mod.id, prevMoodle);
+          const updatedChecks = setCourseStudyCheck(username, course.id, mod.id, next);
+          setLocalChecks(updatedChecks);
+          toast.message(
+            next
+              ? 'Marked covered in your study checklist.'
+              : 'Removed from your study checklist.',
+          );
+        }
+      } finally {
+        setTogglingId(null);
       }
+      return;
     }
+
+    // 2. Otherwise (auto-tracked or untracked by lecturer): save persistently to local study checklist
+    if (info.moodleDone && !next) {
+      toast.message(
+        info.source === 'submitted'
+          ? 'Already submitted on Moodle.'
+          : info.source === 'attempted'
+            ? 'Already attempted on Moodle.'
+            : 'Completed automatically on Moodle.',
+      );
+      return;
+    }
+
+    const updatedChecks = setCourseStudyCheck(username, course.id, mod.id, next);
+    setLocalChecks(updatedChecks);
+    toast.success(next ? 'Marked covered' : 'Marked not covered');
+  }
+
+  function handleResetLocalChecklist() {
+    if (!course) return;
+    clearCourseStudyChecks(username, course.id);
+    setLocalChecks(new Set());
+    toast.message('Personal study checklist cleared.');
   }
 
   async function handleDownload(mod: CourseModule) {
     if (!mod.fileUrl) return;
     setDownloadingId(mod.id);
+    if (token && mod.instance) {
+      void logModuleView(token, mod.modname, mod.instance);
+    }
     const ok = await downloadMoodleFile(mod.fileUrl, mod.name, token);
     setDownloadingId(null);
     if (!ok) {
@@ -286,12 +414,39 @@ export function CourseDetailModal({
   }
 
   const allModules = sections.flatMap((s) => s.modules);
-  const doneCount = allModules.filter((m) => m.completed).length;
+  const hybrid = course
+    ? computeHybridCourseProgress(
+        allModules,
+        course.id,
+        localChecks,
+        assignments,
+        quizzes,
+        finishedQuizIds,
+      )
+    : {
+        total: 0,
+        done: 0,
+        pct: 0,
+        moodleTotal: 0,
+        moodleDone: 0,
+        notesTotal: 0,
+        notesDone: 0,
+        localCount: 0,
+      };
   const computedProgress = course
-    ? allModules.length > 0
-      ? Math.round((doneCount / allModules.length) * 100)
+    ? hybrid.total > 0
+      ? hybrid.pct
       : course.progress
     : 0;
+
+  const courseId = course?.id;
+  const courseProgress = course?.progress;
+  useEffect(() => {
+    if (courseId == null || loading || hybrid.total === 0) return;
+    if (hybrid.pct !== courseProgress) {
+      onCourseProgressUpdated?.(courseId, hybrid.pct);
+    }
+  }, [courseId, courseProgress, hybrid.pct, hybrid.total, loading, onCourseProgressUpdated]);
 
   return (
     <>
@@ -309,36 +464,49 @@ export function CourseDetailModal({
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950/88 via-slate-950/48 to-slate-950/15" />
 
               <div className="absolute inset-x-6 bottom-5 pr-10">
-                <p className="text-xs font-medium text-white/80">
+                <p className="text-xs font-medium text-white/85">
                   {course.code} · {course.categoryName} · {course.semester}
+                  {course.dateRangeLabel && course.dateRangeLabel !== course.semester
+                    ? ` · ${course.dateRangeLabel}`
+                    : ''}
                 </p>
                 <DialogTitle className="mt-1 text-2xl font-semibold leading-tight text-white">
                   {course.fullname}
                 </DialogTitle>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
-                  <span className="text-xs text-white/80">
+                  <span className="text-xs text-white/85">
                     {course.instructor} · {course.credits} Credits
                   </span>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <Progress
                       value={computedProgress}
                       className="h-1.5 w-28 bg-white/25"
                       indicatorClassName="bg-white from-white to-sky-100"
                     />
                     <span className="text-xs font-semibold text-white tabular-nums">
-                      {computedProgress}% complete
+                      {hybrid.total > 0
+                        ? `${computedProgress}% · ${hybrid.done}/${hybrid.total}`
+                        : `${computedProgress}% complete`}
                     </span>
+                    {hybrid.moodleTotal > 0 ? (
+                      <span className="text-[11px] font-medium text-white/75 tabular-nums">
+                        ({hybrid.moodleDone}/{hybrid.moodleTotal} Moodle)
+                      </span>
+                    ) : null}
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="glass-scroll flex-1 overflow-y-auto p-6">
-              <p className="max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                {course.summary}
-              </p>
-
-              <Separator className="my-5" />
+            <div className="glass-scroll min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-5">
+              {course.summary ? (
+                <>
+                  <p className="max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                    {course.summary}
+                  </p>
+                  <Separator className="my-5" />
+                </>
+              ) : null}
 
               <Tabs value={tab} onValueChange={(v) => setTab(v as 'modules' | 'forums' | 'notes')}>
                 <TabsList>
@@ -358,7 +526,47 @@ export function CourseDetailModal({
                       No modules are currently published for this course.
                     </div>
                   ) : (
-                    sections.map((sec) => (
+                    <>
+                      {hybrid.total > 0 ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] surface-inset px-4 py-3 text-xs">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums text-muted-foreground">
+                            <span>
+                              Overall:{' '}
+                              <span className="font-semibold text-foreground">
+                                {hybrid.done}/{hybrid.total}
+                              </span>{' '}
+                              covered
+                            </span>
+                            {hybrid.notesTotal > 0 ? (
+                              <span>
+                                Lecture notes:{' '}
+                                <span className="font-semibold text-foreground">
+                                  {hybrid.notesDone}/{hybrid.notesTotal}
+                                </span>
+                              </span>
+                            ) : null}
+                            {hybrid.moodleTotal > 0 ? (
+                              <span>
+                                Moodle:{' '}
+                                <span className="font-semibold text-foreground">
+                                  {hybrid.moodleDone}/{hybrid.moodleTotal}
+                                </span>
+                              </span>
+                            ) : null}
+                          </div>
+                          {hybrid.localCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={handleResetLocalChecklist}
+                              className="font-medium text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                            >
+                              Reset checklist
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {sections.map((sec) => (
                       <section key={sec.id} className="space-y-2.5">
                         <div>
                           <h3 className="text-base font-semibold tracking-tight text-foreground">
@@ -369,31 +577,77 @@ export function CourseDetailModal({
                           ) : null}
                         </div>
                         <div className="divide-y divide-slate-900/6 rounded-[22px] bg-white/50 dark:divide-white/8 dark:bg-white/[0.04]">
-                          {sec.modules.map((mod) => (
+                          {sec.modules.map((mod) => {
+                            const status = getModuleCompletionInfo(
+                              mod,
+                              course.id,
+                              localChecks,
+                              assignments,
+                              quizzes,
+                              finishedQuizIds,
+                            );
+                            const statusLabel =
+                              status.source === 'moodle'
+                                ? 'Synced with Moodle'
+                                : status.source === 'submitted'
+                                  ? 'Submitted'
+                                  : status.source === 'attempted'
+                                    ? 'Attempted'
+                                    : status.source === 'local'
+                                      ? 'Covered'
+                                      : mod.completionMode === 'manual'
+                                        ? 'Syncs to Moodle'
+                                        : '';
+
+                            return (
                               <div
                                 key={mod.id}
                                 className="flex items-center justify-between gap-3 px-4 py-3.5 transition-colors first:rounded-t-[22px] last:rounded-b-[22px] hover:bg-white/75 dark:hover:bg-white/[0.07]"
                               >
                                 <div className="flex min-w-0 items-center gap-3">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggle(mod)}
-                                    aria-label={mod.completed ? 'Mark incomplete' : 'Mark complete'}
-                                    className="shrink-0 text-slate-400 transition-colors hover:text-sky-600 dark:hover:text-sky-300 cursor-pointer"
-                                  >
-                                    {mod.completed ? (
-                                      <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                                    ) : (
-                                      <Circle className="h-5 w-5" />
-                                    )}
-                                  </button>
+                                  {status.trackable ? (
+                                    <button
+                                      type="button"
+                                      disabled={togglingId === mod.id}
+                                      onClick={() => void handleToggle(mod)}
+                                      title={
+                                        status.done
+                                          ? status.moodleDone && mod.completionMode !== 'manual'
+                                            ? statusLabel
+                                            : 'Mark as not covered'
+                                          : mod.completionMode === 'manual'
+                                            ? 'Mark complete (syncs to Moodle)'
+                                            : 'Mark covered in study checklist'
+                                      }
+                                      aria-label={
+                                        status.done
+                                          ? `Unmark ${mod.name}`
+                                          : `Mark ${mod.name} as covered`
+                                      }
+                                      className="shrink-0 text-slate-400 transition-colors hover:text-[var(--primary)] disabled:opacity-60 cursor-pointer"
+                                    >
+                                      {togglingId === mod.id ? (
+                                        <Loader2 className="h-5 w-5 animate-spin text-[var(--primary)]" />
+                                      ) : status.done ? (
+                                        <CheckCircle2
+                                          className={`h-5 w-5 ${
+                                            status.source === 'local'
+                                              ? 'text-[var(--primary)]'
+                                              : 'text-emerald-600 dark:text-emerald-400'
+                                          }`}
+                                        />
+                                      ) : (
+                                        <Circle className="h-5 w-5" />
+                                      )}
+                                    </button>
+                                  ) : null}
                                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-slate-900/5 dark:bg-white/10">
                                     {moduleIcon(mod.modname)}
                                   </div>
                                   <div className="min-w-0">
                                     <p
                                       className={`truncate text-sm font-medium ${
-                                        mod.completed
+                                        status.done
                                           ? 'text-slate-600 dark:text-slate-300'
                                           : 'text-foreground'
                                       }`}
@@ -403,6 +657,7 @@ export function CourseDetailModal({
                                     <p className="text-xs capitalize text-muted-foreground">
                                       {mod.modname === 'assign' ? 'Assignment' : mod.modname}
                                       {mod.dueDate ? ` · Due ${mod.dueDate}` : ''}
+                                      {statusLabel ? ` · ${statusLabel}` : ''}
                                     </p>
                                   </div>
                                 </div>
@@ -489,7 +744,12 @@ export function CourseDetailModal({
                                         type="button"
                                         variant="secondary"
                                         size="sm"
-                                        onClick={() => setActivePage(matchedPage)}
+                                        onClick={() => {
+                                          if (token && mod.instance) {
+                                            void logModuleView(token, 'page', mod.instance);
+                                          }
+                                          setActivePage(matchedPage);
+                                        }}
                                       >
                                         Read
                                       </Button>
@@ -502,7 +762,12 @@ export function CourseDetailModal({
                                         type="button"
                                         variant="secondary"
                                         size="sm"
-                                        onClick={() => setTab('forums')}
+                                        onClick={() => {
+                                          if (token && mod.instance) {
+                                            void logModuleView(token, 'forum', mod.instance);
+                                          }
+                                          setTab('forums');
+                                        }}
                                       >
                                         View forum
                                       </Button>
@@ -522,7 +787,16 @@ export function CourseDetailModal({
                                   if (thirdPartyUrl) {
                                     return (
                                       <Button asChild variant="secondary" size="sm">
-                                        <a href={thirdPartyUrl} target="_blank" rel="noopener noreferrer">
+                                        <a
+                                          href={thirdPartyUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={() => {
+                                            if (token && mod.instance) {
+                                              void logModuleView(token, 'url', mod.instance);
+                                            }
+                                          }}
+                                        >
                                           Open link
                                           <ExternalLink className="h-3.5 w-3.5" />
                                         </a>
@@ -533,10 +807,12 @@ export function CourseDetailModal({
                                   return null;
                                 })()}
                               </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </section>
-                    ))
+                    ))}
+                    </>
                   )}
                 </TabsContent>
 

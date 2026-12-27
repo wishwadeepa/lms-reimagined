@@ -46,11 +46,18 @@ interface QuizRunnerModalProps {
   token: string | null;
   userId: number;
   onClose: () => void;
+  onQuizAttempted?: (quizId: number, bestGrade?: string | null) => void;
 }
 
 type ModalMode = 'overview' | 'attempt' | 'summary' | 'review';
 
-export function QuizRunnerModal({quiz, token, userId, onClose}: QuizRunnerModalProps) {
+export function QuizRunnerModal({
+  quiz,
+  token,
+  userId,
+  onClose,
+  onQuizAttempted,
+}: QuizRunnerModalProps) {
   const [mode, setMode] = useState<ModalMode>('overview');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,6 +90,9 @@ export function QuizRunnerModal({quiz, token, userId, onClose}: QuizRunnerModalP
       setBestGrade(details.bestGrade);
       setAttempts(details.attempts);
       setAccessInfo(access);
+      if (details.attempts.some((a) => a.state.toLowerCase() === 'finished')) {
+        onQuizAttempted?.(target.id, details.bestGrade);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load quiz details.');
     } finally {
@@ -249,6 +259,7 @@ export function QuizRunnerModal({quiz, token, userId, onClose}: QuizRunnerModalP
     setError(null);
     try {
       await processQuizAttemptAnswers(token, attemptId, buildCurrentPagePayload(), true);
+      onQuizAttempted?.(quiz.id, bestGrade);
       toast.success('Quiz submitted and graded on LMS.');
       await handleReviewAttempt(attemptId);
       await loadOverview(quiz);
