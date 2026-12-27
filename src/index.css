@@ -1,0 +1,297 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-brand: "Story Script", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* shadcn/ui semantic theme mapping */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent-surface);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 8px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 6px);
+}
+
+:root {
+  color-scheme: light;
+  --radius: 1.25rem;
+
+  /* shadcn semantic variables (translucent frosted light) */
+  --background: #ebf2f7;
+  --foreground: #0f172a;
+  --card: rgba(255, 255, 255, 0.58);
+  --card-foreground: #0f172a;
+  --popover: rgba(255, 255, 255, 0.82);
+  --popover-foreground: #0f172a;
+  --primary: #0f172a;
+  --primary-foreground: #f8fafc;
+  --secondary: rgba(15, 23, 42, 0.06);
+  --secondary-foreground: #0f172a;
+  --muted: rgba(15, 23, 42, 0.045);
+  --muted-foreground: #52627a;
+  --accent-surface: rgba(2, 132, 199, 0.11);
+  --accent-foreground: #0369a1;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.72);
+  --input: rgba(15, 23, 42, 0.12);
+  --ring: rgba(2, 132, 199, 0.45);
+
+  /* Layered Apple Liquid Glass tokens (airy frosted light) */
+  --glass-bg: rgba(255, 255, 255, 0.46);
+  --glass-bg-strong: rgba(255, 255, 255, 0.72);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.30);
+  --glass-border: rgba(255, 255, 255, 0.80);
+  --glass-border-subtle: rgba(15, 23, 42, 0.07);
+  --glass-highlight:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.32);
+  --glass-shadow:
+    0 24px 56px -28px rgba(15, 23, 42, 0.16),
+    0 6px 18px -10px rgba(15, 23, 42, 0.07);
+  --glass-shadow-hover:
+    0 30px 64px -24px rgba(15, 23, 42, 0.22),
+    0 8px 22px -10px rgba(15, 23, 42, 0.09);
+  --canvas-base: #e7f0f7;
+  --ink-primary: #0f172a;
+  --ink-secondary: #475569;
+  --ink-muted: #5a6b82;
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --spring-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* shadcn semantic variables (translucent smoked glass dark) */
+  --background: #070f1b;
+  --foreground: #f1f5f9;
+  --card: rgba(14, 23, 38, 0.48);
+  --card-foreground: #f1f5f9;
+  --popover: rgba(13, 21, 35, 0.78);
+  --popover-foreground: #f1f5f9;
+  --primary: #38bdf8;
+  --primary-foreground: #071321;
+  --secondary: rgba(255, 255, 255, 0.08);
+  --secondary-foreground: #f1f5f9;
+  --muted: rgba(255, 255, 255, 0.06);
+  --muted-foreground: #94a3b8;
+  --accent-surface: rgba(56, 189, 248, 0.16);
+  --accent-foreground: #7dd3fc;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.14);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: rgba(56, 189, 248, 0.5);
+
+  --glass-bg: rgba(14, 23, 38, 0.44);
+  --glass-bg-strong: rgba(13, 22, 36, 0.72);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.055);
+  --glass-border: rgba(255, 255, 255, 0.15);
+  --glass-border-subtle: rgba(255, 255, 255, 0.08);
+  --glass-highlight:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+  --glass-shadow:
+    0 24px 64px -26px rgba(0, 0, 0, 0.65),
+    0 6px 20px -10px rgba(0, 0, 0, 0.42);
+  --glass-shadow-hover:
+    0 32px 72px -22px rgba(0, 0, 0, 0.76),
+    0 10px 26px -10px rgba(0, 0, 0, 0.48);
+  --canvas-base: #070f1b;
+  --ink-primary: #f1f5f9;
+  --ink-secondary: #cbd5e1;
+  --ink-muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--canvas-base);
+    color: var(--ink-primary);
+    overflow-x: hidden;
+  }
+
+  .dark body {
+    letter-spacing: 0.006em;
+  }
+
+  * {
+    border-color: var(--border);
+  }
+}
+
+.font-brand {
+  font-family: var(--font-brand);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Layered atmospheric backdrops (no harsh saturated neon) */
+.ambient-canvas-light {
+  background-color: #eaf1f6;
+  background-image:
+    radial-gradient(62% 55% at 10% 8%, rgba(169, 217, 248, 0.82) 0%, transparent 65%),
+    radial-gradient(54% 52% at 90% 10%, rgba(254, 236, 208, 0.78) 0%, transparent 62%),
+    radial-gradient(62% 58% at 78% 88%, rgba(176, 229, 222, 0.68) 0%, transparent 66%),
+    radial-gradient(52% 50% at 16% 84%, rgba(199, 215, 245, 0.66) 0%, transparent 64%);
+}
+
+.ambient-canvas-dark {
+  background-color: #08101c;
+  background-image:
+    radial-gradient(60% 52% at 12% 10%, rgba(14, 92, 148, 0.48) 0%, transparent 64%),
+    radial-gradient(54% 54% at 88% 14%, rgba(20, 92, 102, 0.36) 0%, transparent 62%),
+    radial-gradient(62% 58% at 74% 88%, rgba(28, 62, 108, 0.48) 0%, transparent 66%),
+    radial-gradient(48% 48% at 18% 86%, rgba(44, 62, 92, 0.4) 0%, transparent 62%),
+    linear-gradient(145deg, #091322 0%, #070e18 52%, #0a1524 100%);
+}
+
+/* Primary translucent frosted glass surfaces */
+.glass-surface {
+  background: var(--glass-bg);
+  backdrop-filter: blur(34px) saturate(195%);
+  -webkit-backdrop-filter: blur(34px) saturate(195%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+}
+
+.glass-surface-strong {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(42px) saturate(210%);
+  -webkit-backdrop-filter: blur(42px) saturate(210%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+}
+
+.glass-surface-subtle {
+  background: var(--glass-bg-subtle);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid var(--glass-border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+.glass-interactive {
+  transition:
+    transform 190ms var(--spring-ease),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 200ms var(--spring-ease);
+}
+
+.glass-interactive:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--glass-highlight), var(--glass-shadow-hover);
+}
+
+.glass-interactive:active {
+  transform: scale(0.985) translateY(0);
+}
+
+/* Smooth panel & modal entrance */
+@keyframes glassEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-glass-enter {
+  animation: glassEnter 240ms var(--spring-ease) both;
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-backdrop-in {
+  animation: modalBackdropIn 180ms ease-out both;
+}
+
+@keyframes sheetSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-sheet-in {
+  animation: sheetSlideIn 260ms var(--spring-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-interactive,
+  .animate-glass-enter,
+  .animate-backdrop-in,
+  .animate-sheet-in {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* Subtle custom scrollbars for translucent panels */
+.glass-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.glass-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.glass-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+
+.dark .glass-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+}

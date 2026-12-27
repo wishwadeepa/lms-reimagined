@@ -1,0 +1,906 @@
+import {useEffect, useState} from 'react';
+import {
+  Bell,
+  BookOpen,
+  CalendarDays,
+  FileCheck2,
+  FolderOpen,
+  GraduationCap,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
+  Megaphone,
+  MessageCircle,
+  Moon,
+  RefreshCw,
+  Sun,
+  UserCircle2,
+} from 'lucide-react';
+import {Toaster, toast} from 'sonner';
+import {EMPTY_SNAPSHOT, GUEST_USER, MEDIA_ASSETS} from './data/mockData';
+import type {
+  Assignment,
+  CalendarEvent,
+  Course,
+  LmsPublicConfig,
+  LmsStateSnapshot,
+  LmsUser,
+  MessageConversation,
+  NavSection,
+  NotificationItem,
+  QuizItem,
+  RecentActivityItem,
+} from './types/lms';
+import {
+  createPersonalCalendarEvent,
+  deletePersonalCalendarEvent,
+  fetchCalendarExportUrl,
+  fetchLivePublicAnnouncements,
+  fetchPublicCategories,
+  fetchPublicConfig,
+  fetchPublicHome,
+  hydrateLiveLmsData,
+  markAllNotificationsReadLive,
+  markNotificationReadLive,
+  toggleCourseFavourite,
+} from './services/moodleApi';
+import {LoginModal} from './components/LoginModal';
+import {PublicHomeView} from './components/PublicHomeView';
+import {CourseDetailModal} from './components/CourseDetailModal';
+import {NotificationsDrawer} from './components/NotificationsDrawer';
+import {AssignmentSubmitModal} from './components/AssignmentSubmitModal';
+import {QuizRunnerModal} from './components/QuizRunnerModal';
+import {OverviewView} from './components/views/OverviewView';
+import {CoursesView} from './components/views/CoursesView';
+import {AssignmentsView} from './components/views/AssignmentsView';
+import {CalendarView} from './components/views/CalendarView';
+import {AnnouncementsView} from './components/views/AnnouncementsView';
+import {GradesView} from './components/views/GradesView';
+import {MessagesView} from './components/views/MessagesView';
+import {FilesView} from './components/views/FilesView';
+import {ProfileView} from './components/views/ProfileView';
+import {Button} from './components/ui/button';
+import {UserAvatar} from './components/ui/avatar';
+import {Separator} from './components/ui/separator';
+import {loadBatchPreference, saveBatchPreference} from './lib/batch';
+
+const NAV_ITEMS: Array<{
+  id: NavSection;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  {id: 'overview', label: 'Overview', icon: LayoutDashboard},
+  {id: 'courses', label: 'Courses', icon: BookOpen},
+  {id: 'assignments', label: 'Tasks', icon: FileCheck2},
+  {id: 'messages', label: 'Messages', icon: MessageCircle},
+  {id: 'files', label: 'Files', icon: FolderOpen},
+  {id: 'calendar', label: 'Calendar', icon: CalendarDays},
+  {id: 'announcements', label: 'Notices', icon: Megaphone},
+  {id: 'grades', label: 'Grades', icon: GraduationCap},
+  {id: 'profile', label: 'Profile', icon: UserCircle2},
+];
+
+export default function App() {
+  const [dark, setDark] = useState(false);
+  const [section, setSection] = useState<NavSection>('overview');
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<LmsUser>(GUEST_USER);
+  const [snapshot, setSnapshot] = useState<LmsStateSnapshot>(EMPTY_SNAPSHOT);
+  const [publicConfig, setPublicConfig] = useState<LmsPublicConfig | null>(null);
+  const [publicSitename, setPublicSitename] = useState(
+    'Online Learning Management System, Faculty of Technology, University of Colombo',
+  );
+  const [publicBannerUrl, setPublicBannerUrl] = useState<string | null>(null);
+  const [loadingPublic, setLoadingPublic] = useState(true);
+  const [selectedPublicCategoryId, setSelectedPublicCategoryId] = useState<number | null>(null);
+
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [activeCourse, setActiveCourse] = useState<Course | null>(null);
+  const [courseModalAssignment, setCourseModalAssignment] = useState<Assignment | null>(null);
+  const [courseModalQuiz, setCourseModalQuiz] = useState<QuizItem | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [myBatchOnly, setMyBatchOnly] = useState(true);
+  const [batchOverride, setBatchOverride] = useState<string | null>(null);
+  const [loadedPrefFor, setLoadedPrefFor] = useState<string | null>(null);
+
+  // Restore dynamic per-account batch preference whenever a student signs in
+  useEffect(() => {
+    if (!user.isLive || !user.username) {
+      setMyBatchOnly(true);
+      setBatchOverride(null);
+      setLoadedPrefFor(null);
+      return;
+    }
+    const pref = loadBatchPreference(user.username);
+    setMyBatchOnly(pref.myBatchOnly);
+    setBatchOverride(pref.batchOverride);
+    setLoadedPrefFor(user.username);
+  }, [user.isLive, user.username]);
+
+  useEffect(() => {
+    if (!user.isLive || !user.username || loadedPrefFor !== user.username) return;
+    saveBatchPreference(user.username, {myBatchOnly, batchOverride});
+  }, [user.isLive, user.username, loadedPrefFor, myBatchOnly, batchOverride]);
+
+  // Sync Tailwind v4 dark class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (dark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [dark]);
+
+  async function refreshPublicPortalData() {
+    setLoadingPublic(true);
+    try {
+      const [cfg, home, liveCategories] = await Promise.all([
+        fetchPublicConfig(),
+        fetchPublicHome(),
+        fetchPublicCategories(),
+      ]);
+      if (cfg) setPublicConfig(cfg);
+      if (home) {
+        if (home.sitename) setPublicSitename(home.sitename);
+        setPublicBannerUrl(home.bannerUrl);
+      }
+      setSnapshot((prev) => ({
+        ...prev,
+        ...(home?.announcements ? {announcements: home.announcements} : {}),
+        ...(liveCategories ? {categories: liveCategories} : {}),
+      }));
+    } finally {
+      setLoadingPublic(false);
+    }
+  }
+
+  // Live hydration of real public LMS config, categories, and announcements before login
+  useEffect(() => {
+    void refreshPublicPortalData();
+  }, []);
+
+  const unreadCount = snapshot.notifications.filter((n) => !n.read).length;
+  const unreadMessages = snapshot.conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+
+  async function syncAccountData(activeToken: string, activeUser: LmsUser) {
+    setSyncing(true);
+    try {
+      const livePatch = await hydrateLiveLmsData(activeToken, activeUser);
+      setSnapshot((prev) => ({
+        ...prev,
+        ...livePatch,
+      }));
+      toast.success(`Synced live data for ${activeUser.fullname}.`);
+    } catch {
+      toast.error('Connected, but some LMS modules could not be loaded.');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleSignedIn(nextToken: string, nextUser: LmsUser) {
+    setToken(nextToken);
+    setUser(nextUser);
+    await syncAccountData(nextToken, nextUser);
+  }
+
+  function handleSignOut() {
+    setToken(null);
+    setUser(GUEST_USER);
+    setSnapshot((prev) => ({
+      ...EMPTY_SNAPSHOT,
+      announcements: prev.announcements,
+      categories: prev.categories,
+    }));
+    setActiveCourse(null);
+    toast.message('Signed out. Showing live public portal data.');
+    void refreshPublicPortalData();
+  }
+
+  function handleOpenPublicCategory(categoryId: number) {
+    setSelectedPublicCategoryId(categoryId);
+    setSection('courses');
+  }
+
+  async function handleRefreshAnnouncements() {
+    setSyncing(true);
+    const liveItems = await fetchLivePublicAnnouncements();
+    setSyncing(false);
+    if (liveItems) {
+      setSnapshot((prev) => ({...prev, announcements: liveItems}));
+      toast.success('Announcements updated from lms.tech.cmb.ac.lk.');
+    } else {
+      toast.error('Unable to reach lms.tech.cmb.ac.lk right now.');
+    }
+  }
+
+  function handleToggleModuleLocal(courseId: number, moduleId: number, completed: boolean) {
+    setSnapshot((prev) => ({
+      ...prev,
+      courses: prev.courses.map((c) => {
+        if (c.id !== courseId || !c.sections) return c;
+        const nextSections = c.sections.map((sec) => ({
+          ...sec,
+          modules: sec.modules.map((m) => (m.id === moduleId ? {...m, completed} : m)),
+        }));
+        const all = nextSections.flatMap((s) => s.modules);
+        const done = all.filter((m) => m.completed).length;
+        return {
+          ...c,
+          sections: nextSections,
+          progress: all.length > 0 ? Math.round((done / all.length) * 100) : c.progress,
+        };
+      }),
+    }));
+  }
+
+  async function handleToggleStar(courseId: number, starred: boolean) {
+    setSnapshot((prev) => ({
+      ...prev,
+      courses: prev.courses.map((c) => (c.id === courseId ? {...c, starred} : c)),
+    }));
+    if (token) {
+      const ok = await toggleCourseFavourite(token, courseId, starred);
+      if (ok) {
+        toast.success(starred ? 'Added to starred courses.' : 'Removed from starred courses.');
+      } else {
+        toast.error('Updated locally; could not sync star to LMS.');
+      }
+    }
+  }
+
+  function handleAssignmentStatusUpdated(
+    assignmentId: number,
+    nextStatus: Assignment['status'],
+    note?: string,
+    grade?: string,
+  ) {
+    setSnapshot((prev) => ({
+      ...prev,
+      assignments: prev.assignments.map((a) =>
+        a.id === assignmentId
+          ? {
+              ...a,
+              status: nextStatus,
+              ...(note !== undefined ? {submissionNote: note} : {}),
+              ...(grade !== undefined ? {grade} : {}),
+            }
+          : a,
+      ),
+    }));
+  }
+
+  function handleUpdateConversations(
+    updater: (prev: MessageConversation[]) => MessageConversation[],
+  ) {
+    setSnapshot((prev) => ({...prev, conversations: updater(prev.conversations)}));
+  }
+
+  async function handleAddCalendarEvent(input: {
+    name: string;
+    description: string;
+    dateIso: string;
+  }) {
+    let createdId = Date.now();
+    if (token) {
+      const liveId = await createPersonalCalendarEvent(token, input);
+      if (liveId) {
+        createdId = liveId;
+        toast.success('Event added to your Moodle calendar.');
+      } else {
+        toast.message('Saved locally; Moodle calendar creation was unavailable.');
+      }
+    } else {
+      toast.success('Local reminder added for this session.');
+    }
+    setSnapshot((prev) => ({
+      ...prev,
+      events: [
+        ...prev.events,
+        {
+          id: createdId,
+          title: input.name,
+          courseCode: 'Personal',
+          type: 'notice',
+          dateIso: input.dateIso,
+          timeLabel: '9:00 AM',
+          location: 'My Calendar',
+          description: input.description,
+        },
+      ],
+    }));
+  }
+
+  async function handleDeleteCalendarEvent(eventId: number) {
+    setSnapshot((prev) => ({
+      ...prev,
+      events: prev.events.filter((e) => e.id !== eventId),
+    }));
+    if (token) {
+      const ok = await deletePersonalCalendarEvent(token, eventId);
+      if (ok) toast.success('Removed event from your Moodle calendar.');
+    } else {
+      toast.success('Reminder removed.');
+    }
+  }
+
+  async function handleExportCalendar() {
+    if (!token || !user.id) {
+      toast.message('Sign in to export your live Moodle iCal calendar URL.');
+      return;
+    }
+    const url = await fetchCalendarExportUrl(token, user.id);
+    if (!url) {
+      toast.error('Calendar export token is unavailable.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Copied your Moodle iCal subscription link.');
+    } catch {
+      toast.message('Calendar export ready on lms.tech.cmb.ac.lk.');
+    }
+  }
+
+  function handleMarkAllRead() {
+    setSnapshot((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({...n, read: true})),
+    }));
+    if (token && user.id) {
+      markAllNotificationsReadLive(token, user.id);
+    }
+  }
+
+  function handleMarkOneRead(id: number) {
+    setSnapshot((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => (n.id === id ? {...n, read: true} : n)),
+    }));
+    if (token) {
+      markNotificationReadLive(token, id);
+    }
+  }
+
+  function handleOpenNotification(item: NotificationItem) {
+    if (item.kind === 'assignment') {
+      const matched = snapshot.assignments.find(
+        (a) =>
+          item.title.toLowerCase().includes(a.title.toLowerCase()) ||
+          item.context.toLowerCase().includes(a.courseCode.toLowerCase()),
+      );
+      if (matched) {
+        setCourseModalAssignment(matched);
+        return;
+      }
+      setSection('assignments');
+      return;
+    }
+    if (item.kind === 'grade') {
+      setSection('grades');
+      return;
+    }
+    if (item.kind === 'forum') {
+      setSection('announcements');
+      return;
+    }
+    setSection('overview');
+  }
+
+  function handleOpenCalendarEvent(ev: CalendarEvent) {
+    const matchedAssignment = snapshot.assignments.find(
+      (a) =>
+        a.title.toLowerCase() === ev.title.toLowerCase() ||
+        (ev.url && a.url === ev.url),
+    );
+    if (matchedAssignment) {
+      setCourseModalAssignment(matchedAssignment);
+      return;
+    }
+    const matchedQuiz = snapshot.quizzes.find(
+      (q) =>
+        q.title.toLowerCase() === ev.title.toLowerCase() ||
+        (ev.url && q.url === ev.url),
+    );
+    if (matchedQuiz) {
+      setCourseModalQuiz(matchedQuiz);
+      return;
+    }
+    const matchedCourse = snapshot.courses.find(
+      (c) => c.code.toLowerCase() === ev.courseCode.toLowerCase(),
+    );
+    if (matchedCourse) {
+      setActiveCourse(matchedCourse);
+      return;
+    }
+    setSection('assignments');
+  }
+
+  function handleOpenRecentItem(item: RecentActivityItem) {
+    const matchedAssignment = snapshot.assignments.find(
+      (a) =>
+        (item.url && a.url === item.url) ||
+        (item.modname === 'assign' && a.title.toLowerCase() === item.name.toLowerCase()),
+    );
+    if (matchedAssignment) {
+      setCourseModalAssignment(matchedAssignment);
+      return;
+    }
+    const matchedQuiz = snapshot.quizzes.find(
+      (q) =>
+        (item.url && q.url === item.url) ||
+        (item.modname === 'quiz' && q.title.toLowerCase() === item.name.toLowerCase()),
+    );
+    if (matchedQuiz) {
+      setCourseModalQuiz(matchedQuiz);
+      return;
+    }
+    const matchedCourse = snapshot.courses.find(
+      (c) => c.code.toLowerCase() === item.courseCode.toLowerCase(),
+    );
+    if (matchedCourse) {
+      setActiveCourse(matchedCourse);
+      return;
+    }
+    setSection('courses');
+  }
+
+  if (!user.isLive) {
+    return (
+      <>
+        <PublicHomeView
+          sitename={publicSitename}
+          bannerUrl={publicBannerUrl}
+          announcements={snapshot.announcements}
+          loading={loadingPublic}
+          dark={dark}
+          onToggleDark={() => setDark((prev) => !prev)}
+          onOpenSignIn={() => setLoginOpen(true)}
+        />
+
+        <LoginModal
+          open={loginOpen}
+          onClose={() => setLoginOpen(false)}
+          publicConfig={publicConfig}
+          onSignedIn={handleSignedIn}
+          onSignOut={handleSignOut}
+          currentIsLive={false}
+        />
+
+        <Toaster
+          position="top-right"
+          theme={dark ? 'dark' : 'light'}
+          toastOptions={{
+            className:
+              '!rounded-[20px] !border !border-white/50 !bg-white/80 !backdrop-blur-2xl !text-slate-900 dark:!border-white/15 dark:!bg-slate-900/80 dark:!text-slate-100',
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div
+      className={`relative min-h-screen transition-colors duration-300 ${
+        dark ? 'ambient-canvas-dark text-slate-100' : 'ambient-canvas-light text-slate-900'
+      }`}
+    >
+      {/* Luminous frosted-glass wallpaper & soft optical color orbs for real refraction */}
+      {!dark ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 opacity-75"
+          style={{
+            backgroundImage: `url(${MEDIA_ASSETS.ambientLight})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+          }}
+        />
+      ) : null}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -left-28 top-12 z-0 h-[480px] w-[480px] rounded-full bg-sky-400/24 blur-[120px] dark:bg-sky-500/20"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -right-24 top-[28%] z-0 h-[520px] w-[520px] rounded-full bg-teal-300/24 blur-[130px] dark:bg-indigo-500/18"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed bottom-0 left-[32%] z-0 h-[420px] w-[420px] rounded-full bg-indigo-200/26 blur-[120px] dark:bg-cyan-600/12"
+      />
+
+      <div className="relative z-10 flex min-h-screen w-full gap-5 px-3 pb-24 pt-3 sm:px-5 sm:pt-4 lg:gap-6 lg:px-6 lg:pb-8">
+        {/* Desktop Floating Translucent Sidebar */}
+        <aside className="hidden w-[256px] shrink-0 lg:block">
+          <div className="glass-surface sticky top-4 flex h-[calc(100vh-2rem)] max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-[30px] p-4">
+            <button
+              type="button"
+              onClick={() => setSection('overview')}
+              className="shrink-0 px-1.5 pt-1 text-left focus-visible:outline-none cursor-pointer"
+            >
+              <span className="font-brand block text-[26px] font-normal leading-none tracking-normal text-foreground">
+                LMS Technology
+              </span>
+              <span className="mt-2 block text-[11px] font-medium text-muted-foreground">
+                Faculty of Technology · UoC
+              </span>
+            </button>
+
+            <Separator className="my-4 shrink-0" />
+
+            <nav
+              aria-label="Primary navigation"
+              className="glass-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5"
+            >
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSection(item.id)}
+                    className={`flex w-full items-center gap-3 rounded-[15px] px-3.5 py-2 text-sm font-medium transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-primary text-primary-foreground shadow-sm'
+                        : 'text-slate-700 hover:bg-white/60 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {item.id === 'messages' && unreadMessages > 0 ? (
+                      <span
+                        className={`text-[11px] font-semibold tabular-nums ${
+                          active ? 'text-primary-foreground/85' : 'text-sky-600 dark:text-sky-300'
+                        }`}
+                      >
+                        {unreadMessages}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <Separator className="my-3.5 shrink-0" />
+
+            {/* Account summary glass card */}
+            <div className="shrink-0 rounded-[20px] bg-white/45 p-3 dark:bg-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => setSection('profile')}
+                className="flex w-full items-center gap-3 rounded-[12px] text-left transition-opacity hover:opacity-85 cursor-pointer"
+              >
+                <UserAvatar src={user.avatarUrl} name={user.fullname} size="md" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-foreground">{user.fullname}</p>
+                  <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    {user.isLive ? user.username : 'Not signed in'}
+                  </p>
+                </div>
+              </button>
+
+              <div className="mt-2.5 flex flex-col gap-2">
+                {user.isLive ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="w-full"
+                    onClick={handleSignOut}
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign out
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => setLoginOpen(true)}
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    Sign in
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Viewport Column */}
+        <div className="flex min-w-0 flex-1 flex-col gap-5">
+          {/* Clean Translucent Top Bar */}
+          <header className="glass-surface sticky top-3 z-30 flex items-center justify-between gap-4 rounded-[26px] px-4 py-3 sm:top-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="font-brand text-[22px] font-normal leading-none tracking-normal text-foreground lg:hidden whitespace-nowrap">
+                LMS Technology
+              </span>
+              <span className="hidden text-sm font-semibold text-foreground lg:inline whitespace-nowrap">
+                {NAV_ITEMS.find((n) => n.id === section)?.label}
+              </span>
+              <span className="hidden text-xs text-muted-foreground lg:inline whitespace-nowrap">
+                / {user.isLive ? 'Live account' : 'Public portal'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {user.isLive && token ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={syncing}
+                  aria-label="Sync live LMS data"
+                  onClick={() => syncAccountData(token, user)}
+                >
+                  <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                </Button>
+              ) : null}
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Open notifications"
+                onClick={() => setNotificationsOpen(true)}
+                className="relative"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 ? (
+                  <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-sky-500" />
+                ) : null}
+              </Button>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+                onClick={() => setDark((prev) => !prev)}
+              >
+                {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </Button>
+
+              {user.isLive ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleSignOut}
+                  className="hidden sm:inline-flex"
+                >
+                  Sign out
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setLoginOpen(true)}
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Sign in
+                </Button>
+              )}
+            </div>
+          </header>
+
+          {/* Active Route View */}
+          <main className="flex-1 animate-glass-enter" key={section}>
+            {section === 'overview' ? (
+              <OverviewView
+                user={user}
+                token={token}
+                publicConfig={publicConfig}
+                loadingPublic={loadingPublic}
+                courses={snapshot.courses}
+                categories={snapshot.categories}
+                assignments={snapshot.assignments}
+                quizzes={snapshot.quizzes}
+                announcements={snapshot.announcements}
+                events={snapshot.events}
+                badges={snapshot.badges}
+                recentItems={snapshot.recentItems}
+                onNavigate={setSection}
+                onOpenCourse={setActiveCourse}
+                onOpenCategory={handleOpenPublicCategory}
+                onOpenRecentItem={handleOpenRecentItem}
+                onOpenSignIn={() => setLoginOpen(true)}
+              />
+            ) : null}
+
+            {section === 'courses' ? (
+              <CoursesView
+                courses={snapshot.courses}
+                categories={snapshot.categories}
+                loadingPublic={loadingPublic}
+                initialPublicCategoryId={selectedPublicCategoryId}
+                token={token}
+                myBatchOnly={myBatchOnly}
+                onMyBatchOnlyChange={setMyBatchOnly}
+                batchOverride={batchOverride}
+                onBatchOverrideChange={setBatchOverride}
+                onOpenCourse={setActiveCourse}
+                onToggleStar={handleToggleStar}
+                onOpenSignIn={() => setLoginOpen(true)}
+              />
+            ) : null}
+
+            {section === 'assignments' ? (
+              <AssignmentsView
+                assignments={snapshot.assignments}
+                quizzes={snapshot.quizzes}
+                courses={snapshot.courses}
+                token={token}
+                userId={user.id}
+                syncing={syncing}
+                onRefresh={token ? () => void syncAccountData(token, user) : undefined}
+                onAssignmentStatusUpdated={handleAssignmentStatusUpdated}
+                onOpenSignIn={() => setLoginOpen(true)}
+              />
+            ) : null}
+
+            {section === 'messages' ? (
+              <MessagesView
+                conversations={snapshot.conversations}
+                user={user}
+                token={token}
+                onUpdateConversations={handleUpdateConversations}
+                onOpenSignIn={() => setLoginOpen(true)}
+              />
+            ) : null}
+
+            {section === 'files' ? (
+              <FilesView
+                files={snapshot.privateFiles}
+                token={token}
+                onOpenSignIn={() => setLoginOpen(true)}
+              />
+            ) : null}
+
+            {section === 'calendar' ? (
+              <CalendarView
+                events={snapshot.events}
+                isLive={user.isLive}
+                onAddEvent={handleAddCalendarEvent}
+                onDeleteEvent={handleDeleteCalendarEvent}
+                onExportIcal={token ? handleExportCalendar : undefined}
+                onOpenEvent={handleOpenCalendarEvent}
+                onOpenSignIn={() => setLoginOpen(true)}
+              />
+            ) : null}
+
+            {section === 'announcements' ? (
+              <AnnouncementsView
+                announcements={snapshot.announcements}
+                token={token}
+                loading={loadingPublic}
+                refreshing={syncing}
+                onRefresh={handleRefreshAnnouncements}
+              />
+            ) : null}
+
+            {section === 'grades' ? (
+              <GradesView
+                grades={snapshot.grades}
+                courseGrades={snapshot.courseGrades}
+                badges={snapshot.badges}
+                isLive={user.isLive}
+                onOpenSignIn={() => setLoginOpen(true)}
+              />
+            ) : null}
+
+            {section === 'profile' ? (
+              <ProfileView
+                user={user}
+                token={token}
+                courses={snapshot.courses}
+                assignments={snapshot.assignments}
+                quizzes={snapshot.quizzes}
+                badges={snapshot.badges}
+                dark={dark}
+                syncing={syncing}
+                onToggleDark={() => setDark((prev) => !prev)}
+                onSync={() => {
+                  if (token) void syncAccountData(token, user);
+                }}
+                onSignOut={handleSignOut}
+                onOpenCourse={setActiveCourse}
+                onNavigate={setSection}
+              />
+            ) : null}
+          </main>
+
+          <footer className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 text-xs text-muted-foreground">
+            <span>Faculty of Technology · University of Colombo</span>
+            <span>Direct Moodle API</span>
+          </footer>
+        </div>
+      </div>
+
+      {/* Compact Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="glass-surface-strong glass-scroll fixed inset-x-3 bottom-3 z-40 flex items-center gap-1 overflow-x-auto rounded-[24px] px-2 py-1.5 lg:hidden"
+      >
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={`mob-${item.id}`}
+              type="button"
+              onClick={() => setSection(item.id)}
+              className={`flex min-w-[62px] shrink-0 flex-1 flex-col items-center gap-0.5 rounded-[16px] px-2 py-2 text-[10px] font-medium transition-colors cursor-pointer ${
+                active
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span className="whitespace-nowrap">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Modals & Drawers backed by shadcn Radix primitives */}
+      <LoginModal
+        open={loginOpen}
+        onClose={() => setLoginOpen(false)}
+        publicConfig={publicConfig}
+        onSignedIn={handleSignedIn}
+        onSignOut={handleSignOut}
+        currentIsLive={user.isLive}
+      />
+
+      <CourseDetailModal
+        course={activeCourse}
+        onClose={() => setActiveCourse(null)}
+        token={token}
+        userId={user.id}
+        assignments={snapshot.assignments}
+        quizzes={snapshot.quizzes}
+        onToggleModuleLocal={handleToggleModuleLocal}
+        onOpenAssignment={(a) => setCourseModalAssignment(a)}
+        onOpenQuiz={(q) => setCourseModalQuiz(q)}
+      />
+
+      <NotificationsDrawer
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        notifications={snapshot.notifications}
+        onMarkAllRead={handleMarkAllRead}
+        onMarkOneRead={handleMarkOneRead}
+        onOpenNotification={handleOpenNotification}
+      />
+
+      <AssignmentSubmitModal
+        assignment={courseModalAssignment}
+        token={token}
+        userId={user.id}
+        onClose={() => setCourseModalAssignment(null)}
+        onStatusUpdated={handleAssignmentStatusUpdated}
+      />
+
+      <QuizRunnerModal
+        quiz={courseModalQuiz}
+        token={token}
+        userId={user.id}
+        onClose={() => setCourseModalQuiz(null)}
+      />
+
+      <Toaster
+        position="top-right"
+        theme={dark ? 'dark' : 'light'}
+        toastOptions={{
+          className:
+            '!rounded-[20px] !border !border-white/50 !bg-white/80 !backdrop-blur-2xl !text-slate-900 dark:!border-white/15 dark:!bg-slate-900/80 dark:!text-slate-100',
+        }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "LMS Technology — Faculty of Technology",
+  "description": "A translucent glassmorphic Learning Management System shell for the Faculty of Technology, University of Colombo (lms.tech.cmb.ac.lk), featuring live account sign-in and full offline preview mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
