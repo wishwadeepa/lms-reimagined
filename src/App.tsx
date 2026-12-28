@@ -10,10 +10,10 @@ import {
   LogIn,
   LogOut,
   Megaphone,
+  Menu,
   MessageCircle,
   Moon,
   RefreshCw,
-  ScanSearch,
   Sun,
   UserCircle2,
 } from 'lucide-react';
@@ -51,7 +51,6 @@ import {CourseDetailModal} from './components/CourseDetailModal';
 import {NotificationsDrawer} from './components/NotificationsDrawer';
 import {AssignmentSubmitModal} from './components/AssignmentSubmitModal';
 import {QuizRunnerModal} from './components/QuizRunnerModal';
-import {CapabilitiesCaptureModal} from './components/CapabilitiesCaptureModal';
 import {OverviewView} from './components/views/OverviewView';
 import {CoursesView} from './components/views/CoursesView';
 import {AssignmentsView} from './components/views/AssignmentsView';
@@ -64,6 +63,7 @@ import {ProfileView} from './components/views/ProfileView';
 import {Button} from './components/ui/button';
 import {UserAvatar} from './components/ui/avatar';
 import {Separator} from './components/ui/separator';
+import {Sheet, SheetContent, SheetDescription, SheetTitle} from './components/ui/sheet';
 import {loadBatchPreference, saveBatchPreference} from './lib/batch';
 import {getBackdropById, loadBackdropPreference, saveBackdropPreference} from './lib/backdrop';
 import {
@@ -94,6 +94,12 @@ const NAV_ITEMS: Array<{
   {id: 'grades', label: 'Grades', icon: GraduationCap},
   {id: 'profile', label: 'Profile', icon: UserCircle2},
 ];
+
+const MOBILE_PRIMARY_IDS: NavSection[] = ['overview', 'courses', 'assignments', 'calendar'];
+const MOBILE_PRIMARY_ITEMS = MOBILE_PRIMARY_IDS.map(
+  (id) => NAV_ITEMS.find((item) => item.id === id)!,
+);
+const MOBILE_PANEL_ITEMS = NAV_ITEMS.filter((item) => !MOBILE_PRIMARY_IDS.includes(item.id));
 
 const THEME_STORAGE_KEY = 'lms_theme_preference_v1';
 
@@ -128,7 +134,7 @@ export default function App() {
 
   const [loginOpen, setLoginOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [captureOpen, setCaptureOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeCourse, setActiveCourse] = useState<Course | null>(null);
   const [courseModalAssignment, setCourseModalAssignment] = useState<Assignment | null>(null);
   const [courseModalQuiz, setCourseModalQuiz] = useState<QuizItem | null>(null);
@@ -663,7 +669,7 @@ export default function App() {
     >
       <BackdropLayer backdropId={backdropId} dark={dark} />
 
-      <div className="relative z-10 flex min-h-screen w-full gap-5 px-3 pb-24 pt-3 sm:px-5 sm:pt-4 lg:gap-6 lg:px-6 lg:pb-8">
+      <div className="relative z-10 flex min-h-screen w-full gap-5 px-3 pb-28 pt-3 sm:px-5 sm:pt-4 lg:gap-6 lg:px-6 lg:pb-8">
         {/* Desktop Floating Translucent Sidebar */}
         <aside className="hidden w-[256px] shrink-0 lg:block">
           <div className="glass-surface sticky top-4 flex h-[calc(100vh-2rem)] max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-[34px] p-4">
@@ -763,10 +769,12 @@ export default function App() {
         {/* Main Viewport Column */}
         <div className="flex min-w-0 flex-1 flex-col gap-5">
           {/* Floating iOS 27 Liquid Glass Capsule Header */}
-          <header className="glass-surface sticky top-3 z-30 flex items-center justify-between gap-4 rounded-full px-5 py-2.5 sm:top-4 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="text-[19px] font-bold leading-none tracking-tight text-foreground lg:hidden whitespace-nowrap">
-                LMS Technology
+          <header className="glass-surface sticky top-3 z-30 flex items-center justify-between gap-2 rounded-full px-4 py-2 sm:top-4 sm:gap-4 sm:px-6 sm:py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+              <span className="truncate text-[16px] font-bold leading-none tracking-tight text-foreground sm:text-[19px] lg:hidden">
+                {section === 'overview'
+                  ? 'LMS Technology'
+                  : NAV_ITEMS.find((n) => n.id === section)?.label}
               </span>
               <span className="hidden text-sm font-semibold text-foreground lg:inline whitespace-nowrap">
                 {NAV_ITEMS.find((n) => n.id === section)?.label}
@@ -776,29 +784,18 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               {user.isLive && token ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setCaptureOpen(true)}
-                  >
-                    <ScanSearch className="h-3.5 w-3.5" />
-                    Capture
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={syncing}
-                    aria-label="Sync live LMS data"
-                    onClick={() => syncAccountData(token, user)}
-                  >
-                    <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-                  </Button>
-                </>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={syncing}
+                  aria-label="Sync live LMS data"
+                  onClick={() => syncAccountData(token, user)}
+                >
+                  <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                </Button>
               ) : null}
 
               <Button
@@ -995,31 +992,185 @@ export default function App() {
         </div>
       </div>
 
-      {/* Floating iOS 27 Liquid Glass Bottom Tab Dock */}
+      {/* Floating iOS 27 Liquid Glass Bottom Tab Dock (5 controls) */}
       <nav
         aria-label="Mobile navigation"
-        className="glass-surface-strong glass-scroll fixed inset-x-3 bottom-3 z-40 flex items-center gap-1 overflow-x-auto rounded-full p-1.5 lg:hidden"
+        className="glass-surface-strong fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 grid grid-cols-5 items-center gap-1 rounded-full p-1.5 lg:hidden"
       >
-        {NAV_ITEMS.map((item) => {
+        {MOBILE_PRIMARY_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
           return (
             <button
               key={`mob-${item.id}`}
               type="button"
-              onClick={() => setSection(item.id)}
-              className={`flex min-w-[60px] shrink-0 flex-1 flex-col items-center gap-0.5 rounded-full px-2.5 py-2 text-[10px] font-medium transition-all duration-150 active:scale-[0.95] cursor-pointer ${
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setSection(item.id);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-full px-1 py-2 text-[10px] font-medium transition-all duration-150 active:scale-[0.95] cursor-pointer ${
                 active
                   ? 'liquid-active-pill font-semibold'
                   : 'text-slate-700 hover:text-slate-950 dark:text-white/75 dark:hover:text-white'
               }`}
             >
-              <Icon className={`h-4 w-4 ${active ? 'text-[var(--accent-foreground)]' : ''}`} />
-              <span className="whitespace-nowrap">{item.label}</span>
+              <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[var(--accent-foreground)]' : ''}`} />
+              <span className="truncate max-w-full">{item.label}</span>
             </button>
           );
         })}
+
+        <button
+          type="button"
+          aria-label="Open more navigation options"
+          aria-expanded={mobileMenuOpen}
+          onClick={() => setMobileMenuOpen(true)}
+          className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full px-1 py-2 text-[10px] font-medium transition-all duration-150 active:scale-[0.95] cursor-pointer ${
+            mobileMenuOpen || MOBILE_PANEL_ITEMS.some((i) => i.id === section)
+              ? 'liquid-active-pill font-semibold'
+              : 'text-slate-700 hover:text-slate-950 dark:text-white/75 dark:hover:text-white'
+          }`}
+        >
+          <Menu
+            className={`h-4 w-4 shrink-0 ${
+              mobileMenuOpen || MOBILE_PANEL_ITEMS.some((i) => i.id === section)
+                ? 'text-[var(--accent-foreground)]'
+                : ''
+            }`}
+          />
+          <span className="truncate max-w-full">More</span>
+          {unreadMessages > 0 ? (
+            <span
+              className="absolute right-3 top-1.5 h-2 w-2 rounded-full bg-[var(--primary)]"
+              aria-label={`${unreadMessages} unread messages`}
+            />
+          ) : null}
+        </button>
       </nav>
+
+      {/* Mobile Slide-Out Side Panel */}
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent className="w-[calc(100%-2.5rem)] max-w-[330px] p-5 lg:hidden">
+          <div className="pr-9">
+            <SheetTitle className="text-xl font-bold tracking-tight">LMS Technology</SheetTitle>
+            <SheetDescription className="mt-0.5">
+              Faculty of Technology · UoC
+            </SheetDescription>
+          </div>
+
+          <Separator className="my-4" />
+
+          <button
+            type="button"
+            onClick={() => {
+              setSection('profile');
+              setMobileMenuOpen(false);
+            }}
+            className="flex w-full items-center gap-3 rounded-[20px] bg-slate-900/[0.04] p-3 text-left transition-colors hover:bg-slate-900/[0.07] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
+          >
+            <UserAvatar src={user.avatarUrl} name={user.fullname} size="md" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-foreground">{user.fullname}</p>
+              <p className="truncate font-mono text-[11px] text-muted-foreground">
+                {user.isLive ? user.username : 'Not signed in'}
+              </p>
+            </div>
+          </button>
+
+          <nav aria-label="More navigation" className="glass-scroll mt-4 min-h-0 flex-1 space-y-1 overflow-y-auto">
+            {MOBILE_PANEL_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={`panel-${item.id}`}
+                  type="button"
+                  onClick={() => {
+                    setSection(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-full px-4 py-3 text-sm font-medium transition-all duration-150 active:scale-[0.98] cursor-pointer ${
+                    active
+                      ? 'liquid-active-pill font-semibold'
+                      : 'text-slate-800 hover:bg-slate-900/[0.05] dark:text-white/85 dark:hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${active ? 'text-[var(--accent-foreground)]' : ''}`}
+                  />
+                  <span className="flex-1 text-left">{item.label}</span>
+                  {item.id === 'messages' && unreadMessages > 0 ? (
+                    <span className="text-xs font-semibold tabular-nums text-[var(--accent-foreground)]">
+                      {unreadMessages}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          <Separator className="my-4" />
+
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="w-full justify-start"
+              onClick={() => setDark((prev) => !prev)}
+            >
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {dark ? 'Switch to light mode' : 'Switch to dark mode'}
+            </Button>
+
+            {user.isLive && token ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="w-full justify-start"
+                disabled={syncing}
+                onClick={() => {
+                  void syncAccountData(token, user);
+                  setMobileMenuOpen(false);
+                }}
+              >
+                <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                Sync live LMS data
+              </Button>
+            ) : null}
+
+            {user.isLive ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleSignOut();
+                }}
+              >
+                <LogOut className="h-4 w-4" />
+                Sign out
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                className="w-full"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setLoginOpen(true);
+                }}
+              >
+                <LogIn className="h-4 w-4" />
+                Sign in
+              </Button>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
 
       {/* Modals & Drawers backed by shadcn Radix primitives */}
       <LoginModal
@@ -1069,12 +1220,6 @@ export default function App() {
         userId={user.id}
         onClose={() => setCourseModalQuiz(null)}
         onQuizAttempted={handleQuizAttempted}
-      />
-
-      <CapabilitiesCaptureModal
-        open={captureOpen && user.isLive && Boolean(token)}
-        token={token}
-        onClose={() => setCaptureOpen(false)}
       />
 
       <Toaster
