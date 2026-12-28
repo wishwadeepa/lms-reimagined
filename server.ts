@@ -304,7 +304,7 @@ function parseBreadcrumbs(html: string): Array<{id: number | null; name: string}
   return out;
 }
 
-const app = express();
+export const app = express();
 app.disable('x-powered-by');
 app.use(express.json({limit: '256kb'}));
 
@@ -846,7 +846,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;

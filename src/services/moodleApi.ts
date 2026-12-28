@@ -40,6 +40,70 @@ import type {
   RecentActivityItem,
 } from '../types/lms';
 
+const MOODLE_BASE = 'https://lms.tech.cmb.ac.lk';
+
+// Automatically flips to true when /api/moodle/* is not available (e.g. static Vercel deploy).
+// lms.tech.cmb.ac.lk sends Access-Control-Allow-Origin: * for simple form POST requests.
+let useDirectMoodle = false;
+
+function flattenMoodleParams(
+  obj: Record<string, unknown>,
+  prefix = '',
+  out = new URLSearchParams(),
+): URLSearchParams {
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === undefined || value === null) continue;
+    const fullKey = prefix ? `${prefix}[${key}]` : key;
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => {
+        const arrKey = `${fullKey}[${index}]`;
+        if (item !== null && typeof item === 'object') {
+          flattenMoodleParams(item as Record<string, unknown>, arrKey, out);
+        } else if (item !== undefined && item !== null) {
+          out.append(arrKey, String(item));
+        }
+      });
+    } else if (typeof value === 'object') {
+      flattenMoodleParams(value as Record<string, unknown>, fullKey, out);
+    } else {
+      out.append(fullKey, String(value));
+    }
+  }
+  return out;
+}
+
+class ProxyUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProxyUnavailableError';
+  }
+}
+
+async function directCallMoodle<T>(
+  token: string,
+  wsfunction: string,
+  args: Record<string, unknown> = {},
+): Promise<T> {
+  const params = flattenMoodleParams(args);
+  params.set('wstoken', token);
+  params.set('wsfunction', wsfunction);
+  params.set('moodlewsrestformat', 'json');
+
+  const res = await fetch(`${MOODLE_BASE}/webservice/rest/server.php`, {
+    method: 'POST',
+    body: params,
+  });
+  if (!res.ok) {
+    throw new Error(`LMS returned HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as unknown;
+  if (data && typeof data === 'object' && 'exception' in data) {
+    const errObj = data as {message?: string; errorcode?: string};
+    throw new Error(errObj.message || `Failed to run ${wsfunction}`);
+  }
+  return data as T;
+}
+
 function plainText(input: unknown): string {
   if (typeof input !== 'string') return '';
   return input
@@ -252,49 +316,149 @@ function mapSiteInfoToUser(siteInfo: Record<string, unknown>): LmsUser {
   };
 }
 
+async function readApiJson<T>(res: Response, fallbackError: string): Promise<T> {
+  const text = await res.text();
+  if (!text) {
+    if (res.status === 404 || res.status === 405) {
+      throw new ProxyUnavailableError('Proxy endpoint missing');
+    }
+    if (!res.ok) {
+      throw new Error(`${fallbackError} (HTTP ${res.status})`);
+    }
+    return {} as T;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new ProxyUnavailableError(
+      `Backend API returned non-JSON (HTTP ${res.status}).`,
+    );
+  }
+}
+
+async function directLoginWithCredentials(
+  username: string,
+  password: string,
+): Promise<LoginResult> {
+  const form = new URLSearchParams({
+    username: username.trim(),
+    password,
+    service: 'moodle_mobile_app',
+  });
+  const tokenRes = await fetch(`${MOODLE_BASE}/login/token.php`, {
+    method: 'POST',
+    body: form,
+  });
+  const tokenJson = (await tokenRes.json()) as {
+    token?: string;
+    error?: string;
+  };
+  if (!tokenJson.token) {
+    throw new Error(
+      tokenJson.error ||
+        'Sign-in failed. Check your LMS username and password, or use a Web Service token if your account uses Google SSO.',
+    );
+  }
+  const siteInfo = await directCallMoodle<Record<string, unknown>>(
+    tokenJson.token,
+    'core_webservice_get_site_info',
+  );
+  return {
+    token: tokenJson.token,
+    user: mapSiteInfoToUser(siteInfo),
+    siteInfo,
+  };
+}
+
+async function directLoginWithToken(token: string): Promise<LoginResult> {
+  const clean = token.trim();
+  if (!clean || clean.length < 16 || clean.length > 256 || !/^[a-zA-Z0-9._-]+$/.test(clean)) {
+    throw new Error('Please provide a valid Moodle web service token.');
+  }
+  const siteInfo = await directCallMoodle<Record<string, unknown>>(
+    clean,
+    'core_webservice_get_site_info',
+  );
+  return {
+    token: clean,
+    user: mapSiteInfoToUser(siteInfo),
+    siteInfo,
+  };
+}
+
 export async function loginWithCredentials(
   username: string,
   password: string,
 ): Promise<LoginResult> {
-  const res = await fetch('/api/moodle/login', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({username, password}),
-  });
-  const payload = (await res.json()) as {
-    token?: string;
-    siteInfo?: Record<string, unknown>;
-    error?: string;
-  };
-  if (!res.ok || !payload.token || !payload.siteInfo) {
-    throw new Error(payload.error || 'Could not sign into lms.tech.cmb.ac.lk.');
+  const trimmedUsername = username.trim();
+  if (!trimmedUsername || !password) {
+    throw new Error('Please enter a valid username and password.');
   }
-  return {
-    token: payload.token,
-    user: mapSiteInfoToUser(payload.siteInfo),
-    siteInfo: payload.siteInfo,
-  };
+
+  if (useDirectMoodle) {
+    return directLoginWithCredentials(trimmedUsername, password);
+  }
+
+  try {
+    const res = await fetch('/api/moodle/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: trimmedUsername, password}),
+    });
+    const payload = await readApiJson<{
+      token?: string;
+      siteInfo?: Record<string, unknown>;
+      error?: string;
+    }>(res, 'Could not sign into lms.tech.cmb.ac.lk.');
+    if (!res.ok || !payload.token || !payload.siteInfo) {
+      throw new Error(payload.error || 'Could not sign into lms.tech.cmb.ac.lk.');
+    }
+    return {
+      token: payload.token,
+      user: mapSiteInfoToUser(payload.siteInfo),
+      siteInfo: payload.siteInfo,
+    };
+  } catch (err) {
+    if (err instanceof ProxyUnavailableError || err instanceof TypeError) {
+      useDirectMoodle = true;
+      return directLoginWithCredentials(trimmedUsername, password);
+    }
+    throw err;
+  }
 }
 
 export async function loginWithToken(token: string): Promise<LoginResult> {
-  const res = await fetch('/api/moodle/token-verify', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({token}),
-  });
-  const payload = (await res.json()) as {
-    token?: string;
-    siteInfo?: Record<string, unknown>;
-    error?: string;
-  };
-  if (!res.ok || !payload.token || !payload.siteInfo) {
-    throw new Error(payload.error || 'Token could not be verified.');
+  const trimmedToken = token.trim();
+  if (useDirectMoodle) {
+    return directLoginWithToken(trimmedToken);
   }
-  return {
-    token: payload.token,
-    user: mapSiteInfoToUser(payload.siteInfo),
-    siteInfo: payload.siteInfo,
-  };
+
+  try {
+    const res = await fetch('/api/moodle/token-verify', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token: trimmedToken}),
+    });
+    const payload = await readApiJson<{
+      token?: string;
+      siteInfo?: Record<string, unknown>;
+      error?: string;
+    }>(res, 'Token could not be verified.');
+    if (!res.ok || !payload.token || !payload.siteInfo) {
+      throw new Error(payload.error || 'Token could not be verified.');
+    }
+    return {
+      token: payload.token,
+      user: mapSiteInfoToUser(payload.siteInfo),
+      siteInfo: payload.siteInfo,
+    };
+  } catch (err) {
+    if (err instanceof ProxyUnavailableError || err instanceof TypeError) {
+      useDirectMoodle = true;
+      return directLoginWithToken(trimmedToken);
+    }
+    throw err;
+  }
 }
 
 export async function callMoodle<T>(
@@ -302,19 +466,34 @@ export async function callMoodle<T>(
   wsfunction: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
-  const res = await fetch('/api/moodle/call', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({wsfunction, args}),
-  });
-  const payload = (await res.json()) as {data?: T; error?: string};
-  if (!res.ok) {
-    throw new Error(payload.error || `Failed to run ${wsfunction}`);
+  if (useDirectMoodle) {
+    return directCallMoodle<T>(token, wsfunction, args);
   }
-  return payload.data as T;
+
+  try {
+    const res = await fetch('/api/moodle/call', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({wsfunction, args}),
+    });
+    const payload = await readApiJson<{data?: T; error?: string}>(
+      res,
+      `Failed to run ${wsfunction}`,
+    );
+    if (!res.ok) {
+      throw new Error(payload.error || `Failed to run ${wsfunction}`);
+    }
+    return payload.data as T;
+  } catch (err) {
+    if (err instanceof ProxyUnavailableError || err instanceof TypeError) {
+      useDirectMoodle = true;
+      return directCallMoodle<T>(token, wsfunction, args);
+    }
+    throw err;
+  }
 }
 
 interface ActivityCompletionStatusRow {
@@ -1256,14 +1435,31 @@ export function buildSafeProxyFileUrl(rawUrl: string): string {
   return `/api/moodle/file?url=${encodeURIComponent(rawUrl)}`;
 }
 
+function buildDirectMoodleFileUrl(rawUrl: string, token: string | null): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin !== MOODLE_BASE || parsed.protocol !== 'https:') return null;
+    if (token && !parsed.searchParams.has('token')) {
+      parsed.searchParams.set('token', token);
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadMoodleFile(
   rawUrl: string,
   filename: string,
   token: string | null,
 ): Promise<boolean> {
   try {
-    const res = await fetch(buildSafeProxyFileUrl(rawUrl), {
-      headers: token ? {Authorization: `Bearer ${token}`} : undefined,
+    const targetUrl = useDirectMoodle
+      ? buildDirectMoodleFileUrl(rawUrl, token)
+      : buildSafeProxyFileUrl(rawUrl);
+    if (!targetUrl) return false;
+    const res = await fetch(targetUrl, {
+      headers: !useDirectMoodle && token ? {Authorization: `Bearer ${token}`} : undefined,
     });
     if (!res.ok) return false;
     const blob = await res.blob();
@@ -2331,33 +2527,81 @@ export async function fetchAssignmentSubmissionDetails(
   };
 }
 
-export async function uploadDraftFiles(
+async function directUploadDraftFiles(
   token: string,
   files: File[],
   existingItemId = 0,
 ): Promise<{itemid: number; files: Array<{filename: string; filepath: string; itemid: number}>}> {
   const form = new FormData();
+  form.append('token', token);
+  form.append('filearea', 'draft');
+  form.append('itemid', String(existingItemId));
+  files.forEach((file, idx) => {
+    form.append(`file_${idx}`, file, file.name);
+  });
+  const res = await fetch(`${MOODLE_BASE}/webservice/upload.php`, {
+    method: 'POST',
+    body: form,
+  });
+  const raw = (await res.json()) as unknown;
+  if (!res.ok || !Array.isArray(raw) || raw.length === 0) {
+    const msg =
+      raw && typeof raw === 'object' && 'error' in raw
+        ? String((raw as {error?: string}).error || 'Could not upload file(s) to LMS.')
+        : 'Could not upload file(s) to LMS.';
+    throw new Error(msg);
+  }
+  const entries = raw as Array<{filename?: string; filepath?: string; itemid?: number}>;
+  const itemid = Number(entries[0]?.itemid || existingItemId);
+  return {
+    itemid,
+    files: entries.map((e) => ({
+      filename: String(e.filename || ''),
+      filepath: String(e.filepath || '/'),
+      itemid: Number(e.itemid || itemid),
+    })),
+  };
+}
+
+export async function uploadDraftFiles(
+  token: string,
+  files: File[],
+  existingItemId = 0,
+): Promise<{itemid: number; files: Array<{filename: string; filepath: string; itemid: number}>}> {
+  if (useDirectMoodle) {
+    return directUploadDraftFiles(token, files, existingItemId);
+  }
+
+  const form = new FormData();
   form.append('itemid', String(existingItemId));
   for (const file of files) {
     form.append('files', file, file.name);
   }
-  const res = await fetch('/api/moodle/upload', {
-    method: 'POST',
-    headers: {Authorization: `Bearer ${token}`},
-    body: form,
-  });
-  const payload = (await res.json()) as {
-    itemid?: number;
-    files?: Array<{filename: string; filepath: string; itemid: number}>;
-    error?: string;
-  };
-  if (!res.ok || !payload.itemid) {
-    throw new Error(payload.error || 'Could not upload file(s) to LMS.');
+  try {
+    const res = await fetch('/api/moodle/upload', {
+      method: 'POST',
+      headers: {Authorization: `Bearer ${token}`},
+      body: form,
+    });
+    const payload = await readApiJson<{
+      itemid?: number;
+      files?: Array<{filename: string; filepath: string; itemid: number}>;
+      error?: string;
+    }>(res, 'Could not upload file(s) to LMS.');
+    if (!res.ok || !payload.itemid) {
+      throw new Error(payload.error || 'Could not upload file(s) to LMS.');
+    }
+    return {
+      itemid: payload.itemid,
+      files: payload.files || [],
+    };
+  } catch (err) {
+    if (err instanceof ProxyUnavailableError || err instanceof TypeError) {
+      useDirectMoodle = true;
+      return directUploadDraftFiles(token, files, existingItemId);
+    }
+    throw err;
   }
-  return {
-    itemid: payload.itemid,
-    files: payload.files || [],
-  };
 }
 
 export async function saveAssignmentSubmission(
